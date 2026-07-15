@@ -102,7 +102,13 @@ router.post('/model', asyncHandler(async (req, res) => {
       process.env.MAP_PAN_SENSITIVITY = mapPanSensitivity.toString();
     }
 
-    saveSystemSettingsToEnv(undefined, undefined, provider, model || undefined, allowApiFallback, enforceNoSelfIntersection, undefined, undefined, undefined, undefined, undefined, mapPanSensitivity);
+    saveSystemSettingsToEnv({
+      ACTIVE_PROVIDER: provider,
+      ACTIVE_MODEL: model || undefined,
+      ALLOW_API_FALLBACK: allowApiFallback,
+      ENFORCE_NO_SELF_INTERSECTION: enforceNoSelfIntersection,
+      MAP_PAN_SENSITIVITY: mapPanSensitivity
+    });
     log.info({ provider, model, actor: req.user?.username }, 'Global AI provider switched by Admin');
     await dbSvc.logAudit({
       actorId: req.user.id,
@@ -218,7 +224,10 @@ router.post('/keys', asyncHandler(async (req, res) => {
     if (openAiApiKey) {
       process.env.OPENAI_API_KEY = openAiApiKey;
     }
-    saveSystemSettingsToEnv(undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, geminiApiKey);
+    saveSystemSettingsToEnv({
+      GEMINI_API_KEY: geminiApiKey,
+      OPENAI_API_KEY: openAiApiKey
+    });
     log.info({ actor: req.user?.username }, 'Global API keys updated dynamically by Admin');
     await dbSvc.logAudit({
       actorId: req.user.id,
@@ -256,17 +265,19 @@ router.get('/system', asyncHandler(async (req, res) => {
     dbPath,
     rawScanRoots,
     allowedRoots,
-    ocrCacheDir:        process.env.OCR_CACHE_DIR             || '',
-    downloadsDir:       process.env.BOUNDARY_DOWNLOADS_DIR    || '',
-    wordDocTrainingDir: process.env.WORD_DOC_TRAINING_DIR     || '',
-    ocrEnabled:        process.env.OCR_ENABLED === 'true',
-    licensePrivateKey:  process.env.LICENSE_PRIVATE_KEY       || '',
+    ocrCacheDir:          process.env.OCR_CACHE_DIR             || '',
+    downloadsDir:         process.env.BOUNDARY_DOWNLOADS_DIR    || '',
+    wordDocTrainingDir:   process.env.WORD_DOC_TRAINING_DIR     || '',
+    ocrEnabled:           process.env.OCR_ENABLED === 'true',
+    licensePrivateKey:    process.env.LICENSE_PRIVATE_KEY       || '',
+    uploadStorageType:     process.env.UPLOAD_STORAGE_TYPE       || 'persistent',
+    persistentStoragePath: process.env.PERSISTENT_STORAGE_PATH   || '',
   });
 }));
 
 // ── POST /api/settings/system — update all path settings (admin only) ─────────
 router.post('/system', requireRole(['admin']), asyncHandler(async (req, res) => {
-  const { dbPath, scanRoots, ocrCacheDir, downloadsDir, wordDocTrainingDir, ocrEnabled, licensePrivateKey } = req.body;
+  const { dbPath, scanRoots, ocrCacheDir, downloadsDir, wordDocTrainingDir, ocrEnabled, licensePrivateKey, uploadStorageType, persistentStoragePath } = req.body;
 
   // 1. Validate dbPath stays within safe boundaries (prevent path traversal via settings)
   if (dbPath) {
@@ -276,6 +287,18 @@ router.post('/system', requireRole(['admin']), asyncHandler(async (req, res) => 
     if (!resolved.startsWith(home) && !resolved.startsWith(tmp) && !resolved.startsWith('/var') && !resolved.startsWith('/data')) {
       return res.status(400).json({
         error: `Database path must be within the user home directory or a data directory. Got: ${resolved}`,
+      });
+    }
+  }
+
+  // Validate persistentStoragePath stays within safe boundaries
+  if (persistentStoragePath) {
+    const resolved = path.resolve(persistentStoragePath);
+    const home = os.homedir();
+    const tmp  = os.tmpdir();
+    if (!resolved.startsWith(home) && !resolved.startsWith(tmp) && !resolved.startsWith('/var') && !resolved.startsWith('/data') && !resolved.startsWith(path.resolve(process.cwd()))) {
+      return res.status(400).json({
+        error: `Persistent storage path must be within the user home, data directory, or project root. Got: ${resolved}`,
       });
     }
   }
@@ -298,14 +321,26 @@ router.post('/system', requireRole(['admin']), asyncHandler(async (req, res) => 
   if (wordDocTrainingDir !== undefined) process.env.WORD_DOC_TRAINING_DIR     = wordDocTrainingDir;
   if (ocrEnabled !== undefined)         process.env.OCR_ENABLED               = ocrEnabled ? 'true' : 'false';
   if (licensePrivateKey !== undefined)  process.env.LICENSE_PRIVATE_KEY       = licensePrivateKey;
+  if (uploadStorageType !== undefined)   process.env.UPLOAD_STORAGE_TYPE       = uploadStorageType;
+  if (persistentStoragePath !== undefined) process.env.PERSISTENT_STORAGE_PATH = persistentStoragePath;
 
   // 5. Persist to .env file for server restarts
-  saveSystemSettingsToEnv(dbPath, scanRoots, undefined, undefined, undefined, undefined, ocrCacheDir, downloadsDir, wordDocTrainingDir, ocrEnabled, undefined, undefined, licensePrivateKey);
+  saveSystemSettingsToEnv({
+    DATABASE_PATH: dbPath,
+    BOUNDARY_SCAN_ROOTS: scanRoots,
+    OCR_CACHE_DIR: ocrCacheDir,
+    BOUNDARY_DOWNLOADS_DIR: downloadsDir,
+    WORD_DOC_TRAINING_DIR: wordDocTrainingDir,
+    OCR_ENABLED: ocrEnabled,
+    LICENSE_PRIVATE_KEY: licensePrivateKey,
+    UPLOAD_STORAGE_TYPE: uploadStorageType,
+    PERSISTENT_STORAGE_PATH: persistentStoragePath
+  });
 
   await dbSvc.logAudit({
     actorId: req.user.id,
     action: 'admin_change_system_settings',
-    detail: { dbPath, scanRoots, ocrCacheDir, downloadsDir, wordDocTrainingDir, ocrEnabled, licensePrivateKey: licensePrivateKey ? '***' : '' },
+    detail: { dbPath, scanRoots, ocrCacheDir, downloadsDir, wordDocTrainingDir, ocrEnabled, licensePrivateKey: licensePrivateKey ? '***' : '', uploadStorageType, persistentStoragePath },
     ipAddress: getIp(req)
   });
 
@@ -313,19 +348,21 @@ router.post('/system', requireRole(['admin']), asyncHandler(async (req, res) => 
     success: true,
     message: 'System settings updated and persisted to .env.',
     dbPath: dbSvc.getDbPath(),
-    scanRoots:          process.env.BOUNDARY_SCAN_ROOTS   || '',
-    ocrCacheDir:        process.env.OCR_CACHE_DIR          || '',
-    downloadsDir:       process.env.BOUNDARY_DOWNLOADS_DIR || '',
-    wordDocTrainingDir: process.env.WORD_DOC_TRAINING_DIR  || '',
-    ocrEnabled:        process.env.OCR_ENABLED === 'true',
-    licensePrivateKey:  process.env.LICENSE_PRIVATE_KEY   || '',
+    scanRoots:             process.env.BOUNDARY_SCAN_ROOTS   || '',
+    ocrCacheDir:           process.env.OCR_CACHE_DIR          || '',
+    downloadsDir:          process.env.BOUNDARY_DOWNLOADS_DIR || '',
+    wordDocTrainingDir:    process.env.WORD_DOC_TRAINING_DIR  || '',
+    ocrEnabled:            process.env.OCR_ENABLED === 'true',
+    licensePrivateKey:     process.env.LICENSE_PRIVATE_KEY   || '',
+    uploadStorageType:     process.env.UPLOAD_STORAGE_TYPE   || 'persistent',
+    persistentStoragePath: process.env.PERSISTENT_STORAGE_PATH || '',
   });
 }));
 
 // ── Helper: persist system settings to .env file (atomic write) ───────────────
 // Reads existing .env, merges only the supplied keys, and atomically renames.
 // Comments and unrelated keys are preserved.
-function saveSystemSettingsToEnv(newDbPath, newScanRoots, newProvider, newModel, newAllowFallback, newEnforceIntersection, newOcrCacheDir, newDownloadsDir, newWordDocTrainingDir, newOcrEnabled, newGeminiApiKey, newMapPanSensitivity, newLicensePrivateKey) {
+function saveSystemSettingsToEnv(updates) {
   const envPath    = path.resolve(process.cwd(), '.env');
   const envTmpPath = envPath + '.tmp';
 
@@ -346,19 +383,15 @@ function saveSystemSettingsToEnv(newDbPath, newScanRoots, newProvider, newModel,
     vars[key] = val;
   }
 
-  if (newDbPath           !== undefined) vars['DATABASE_PATH']            = newDbPath;
-  if (newScanRoots        !== undefined) vars['BOUNDARY_SCAN_ROOTS']      = newScanRoots;
-  if (newProvider         !== undefined) vars['ACTIVE_PROVIDER']          = newProvider;
-  if (newModel            !== undefined) vars['ACTIVE_MODEL']             = newModel;
-  if (newAllowFallback    !== undefined) vars['ALLOW_API_FALLBACK']       = newAllowFallback ? 'true' : 'false';
-  if (newEnforceIntersection !== undefined) vars['ENFORCE_NO_SELF_INTERSECTION'] = newEnforceIntersection ? 'true' : 'false';
-  if (newOcrCacheDir      !== undefined) vars['OCR_CACHE_DIR']            = newOcrCacheDir;
-  if (newDownloadsDir     !== undefined) vars['BOUNDARY_DOWNLOADS_DIR']   = newDownloadsDir;
-  if (newWordDocTrainingDir !== undefined) vars['WORD_DOC_TRAINING_DIR']  = newWordDocTrainingDir;
-  if (newOcrEnabled       !== undefined) vars['OCR_ENABLED']              = newOcrEnabled ? 'true' : 'false';
-  if (newGeminiApiKey     !== undefined) vars['GEMINI_API_KEY']           = newGeminiApiKey;
-  if (newMapPanSensitivity !== undefined) vars['MAP_PAN_SENSITIVITY']      = newMapPanSensitivity.toString();
-  if (newLicensePrivateKey !== undefined) vars['LICENSE_PRIVATE_KEY']     = newLicensePrivateKey;
+  for (const [key, val] of Object.entries(updates)) {
+    if (val !== undefined) {
+      if (typeof val === 'boolean') {
+        vars[key] = val ? 'true' : 'false';
+      } else {
+        vars[key] = val.toString();
+      }
+    }
+  }
 
   const newLines = ['# Boundary.IQ — Environment Variables'];
   for (const [key, val] of Object.entries(vars)) {

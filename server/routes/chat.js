@@ -13,9 +13,19 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const router = express.Router();
 
+import admin from 'firebase-admin';
+import { getMulterStoragePath, uploadToGcs, getGcsReadUrl } from '../services/storageUtils.js';
+
 const storage = multer.diskStorage({
-  destination: path.join(__dirname, '../../uploads'),
-  filename: (_req, file, cb) => cb(null, `chat_${Date.now()}_${file.originalname}`),
+  destination: (req, file, cb) => {
+    const destDir = getMulterStoragePath();
+    const userUploadsDir = path.join(destDir, 'chat');
+    if (!fs.existsSync(userUploadsDir)) {
+      fs.mkdirSync(userUploadsDir, { recursive: true });
+    }
+    cb(null, userUploadsDir);
+  },
+  filename: (_req, file, cb) => cb(null, `chat_${Date.now()}_${file.originalname.replace(/[^a-zA-Z0-9.\-_]/g, '_')}`),
 });
 const upload = multer({ storage, limits: { fileSize: 25 * 1024 * 1024 } });
 
@@ -88,10 +98,39 @@ router.post('/message', upload.single('image'), asyncHandler(async (req, res) =>
     }
   }
 
+  let returnImageUrl = null;
+  if (imageFile) {
+    const storageType = process.env.UPLOAD_STORAGE_TYPE || 'persistent';
+    if (storageType === 'cloud') {
+      if (admin.apps && admin.apps.length > 0) {
+        const destination = `chat/${path.basename(imageFile.path)}`;
+        const mime = imageFile.mimetype || 'image/jpeg';
+        try {
+          await uploadToGcs(imageFile.path, destination, mime);
+          returnImageUrl = await getGcsReadUrl(destination);
+        } catch (uploadErr) {
+          console.error('[ChatRoute] GCS upload failed:', uploadErr.message);
+          returnImageUrl = `/uploads/chat/${path.basename(imageFile.path)}`;
+        } finally {
+          try {
+            if (fs.existsSync(imageFile.path)) {
+              fs.unlinkSync(imageFile.path);
+            }
+          } catch {}
+        }
+      } else {
+        console.error('[ChatRoute] Firebase Admin SDK not initialized, cannot upload to Cloud Storage.');
+        returnImageUrl = `/uploads/chat/${path.basename(imageFile.path)}`;
+      }
+    } else {
+      returnImageUrl = `/uploads/chat/${path.basename(imageFile.path)}`;
+    }
+  }
+
   res.json({
     response: aiResponse,
     pipelineResult,
-    imageUrl: imageFile ? `/uploads/${path.basename(imageFile.path)}` : null
+    imageUrl: returnImageUrl
   });
 }));
 

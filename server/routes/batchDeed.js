@@ -16,6 +16,8 @@ import * as lockService from '../services/lockService.js';
 import { requireAuth, trackDeedUsage } from '../middleware/auth.js';
 import { createChildLogger } from '../logger.js';
 import { userSettingsStore } from '../services/db/context.js';
+import admin from 'firebase-admin';
+import { getMulterStoragePath, uploadToGcs } from '../services/storageUtils.js';
 
 const log = createChildLogger('batchDeed');
 const router = Router();
@@ -28,19 +30,12 @@ const PLAN_MAX_FILE_SIZE = {
   enterprise: 20.0 * 1024 * 1024
 };
 
-const uploadsDir = process.cwd().endsWith('server')
-  ? path.join(process.cwd(), 'uploads')
-  : path.join(process.cwd(), 'server', 'uploads');
-
-if (!fs.existsSync(uploadsDir)) {
-  fs.mkdirSync(uploadsDir, { recursive: true });
-}
-
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
+    const destDir = getMulterStoragePath();
     const userId = req.user?.id || 0;
     const userDirName = String(userId).padStart(6, '0');
-    const userUploadsDir = path.join(uploadsDir, userDirName);
+    const userUploadsDir = path.join(destDir, userDirName);
     if (!fs.existsSync(userUploadsDir)) {
       fs.mkdirSync(userUploadsDir, { recursive: true });
     }
@@ -180,6 +175,43 @@ router.post('/process', upload.array('images', 20), async (req, res) => {
 
     // Increment usage counter for all files in the batch
     await db.incrementDailyUsage(req.user.id, files.length);
+
+    const storageType = process.env.UPLOAD_STORAGE_TYPE || 'persistent';
+    if (storageType === 'cloud') {
+      if (!admin.apps || admin.apps.length === 0) {
+        // Clean up uploaded files
+        for (const fileToClean of files) {
+          if (fileToClean.path && fs.existsSync(fileToClean.path)) {
+            try { fs.unlinkSync(fileToClean.path); } catch {}
+          }
+        }
+        return res.status(500).json({
+          error: 'Firebase Admin SDK is not initialized. Cannot use Cloud Storage. Please contact the administrator or switch storage settings.'
+        });
+      }
+
+      const userId = req.user?.id || 0;
+      const userDirName = String(userId).padStart(6, '0');
+
+      try {
+        for (const file of files) {
+          const destination = `uploads/${userDirName}/${path.basename(file.path)}`;
+          const mime = normalizeMime(file);
+          await uploadToGcs(file.path, destination, mime);
+          file.gcsPath = destination;
+        }
+      } catch (uploadErr) {
+        // Clean up uploaded files
+        for (const fileToClean of files) {
+          if (fileToClean.path && fs.existsSync(fileToClean.path)) {
+            try { fs.unlinkSync(fileToClean.path); } catch {}
+          }
+        }
+        return res.status(500).json({
+          error: `Failed to upload files to Cloud Storage: ${uploadErr.message}`
+        });
+      }
+    }
 
     const pobN = parseFloat(req.query.pobN) || 5000;
     const pobE = parseFloat(req.query.pobE) || 5000;
@@ -386,9 +418,12 @@ router.post('/process', upload.array('images', 20), async (req, res) => {
         await db.saveDeedLog(batchId, fileName, 'ERROR PARCEL', 0, 999, 0, 'ERROR', 'AI Extraction Error', null, null, null, null, null, refName, refN, refE, pobN, pobE, fileHash);
       } finally {
         try {
-          if (file.path && fs.existsSync(file.path)) {
-            fs.unlinkSync(file.path);
-            log.info({ fileName }, 'Cleaned up uploaded file from server disk');
+          const storageType = process.env.UPLOAD_STORAGE_TYPE || 'persistent';
+          if (storageType === 'cloud') {
+            if (file.path && fs.existsSync(file.path)) {
+              fs.unlinkSync(file.path);
+              log.info({ fileName }, 'Cleaned up temporary uploaded file from server disk');
+            }
           }
         } catch (cleanupErr) {
           log.warn({ fileName, err: cleanupErr.message }, 'Failed to clean up uploaded file');
@@ -447,12 +482,15 @@ router.post('/process', upload.array('images', 20), async (req, res) => {
     }
     // Clean up any remaining files that were uploaded but not deleted yet
     if (files && files.length > 0) {
-      for (const file of files) {
-        try {
-          if (file.path && fs.existsSync(file.path)) {
-            fs.unlinkSync(file.path);
-          }
-        } catch {}
+      const storageType = process.env.UPLOAD_STORAGE_TYPE || 'persistent';
+      if (storageType === 'cloud') {
+        for (const file of files) {
+          try {
+            if (file.path && fs.existsSync(file.path)) {
+              fs.unlinkSync(file.path);
+            }
+          } catch {}
+        }
       }
     }
   }

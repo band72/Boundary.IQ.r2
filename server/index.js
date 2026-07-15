@@ -18,6 +18,7 @@ import { Agent, setGlobalDispatcher } from 'undici';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { getUploadsDir } from './services/storageUtils.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -134,15 +135,14 @@ try {
 
 // ── Ensure Uploads Folder Exists ──────────────────────────────────────────────
 try {
-  const uploadsDir = process.cwd().endsWith('server')
-    ? path.join(process.cwd(), 'uploads')
-    : path.join(process.cwd(), 'server', 'uploads');
+  const uploadsDir = getUploadsDir();
   if (!fs.existsSync(uploadsDir)) {
     fs.mkdirSync(uploadsDir, { recursive: true });
   }
   logger.info(`✓ Uploads directory configured at: ${uploadsDir}`);
+  app.use('/uploads', express.static(uploadsDir));
 } catch (ex) {
-  logger.error({ err: ex }, '✗ Failed to create uploads directory');
+  logger.error({ err: ex }, '✗ Failed to configure uploads directory');
 }
 
 // ── Middleware ────────────────────────────────────────────────────────────────

@@ -60,6 +60,8 @@ export default function SettingsTab({
   const [systemDownloadsDir, setSystemDownloadsDir]           = useState('');
   const [systemWordDocTrainingDir, setSystemWordDocTrainingDir] = useState('');
   const [systemLicensePrivateKey, setSystemLicensePrivateKey] = useState('');
+  const [uploadStorageType, setUploadStorageType]             = useState('persistent');
+  const [persistentStoragePath, setPersistentStoragePath]     = useState('');
   const [systemLoading, setSystemLoading] = useState(false);
   const [systemMsg, setSystemMsg] = useState('');
 
@@ -317,6 +319,8 @@ export default function SettingsTab({
         setSystemWordDocTrainingDir(data.wordDocTrainingDir || '');
         setOcrEnabled(data.ocrEnabled ?? false);
         setSystemLicensePrivateKey(data.licensePrivateKey || '');
+        setUploadStorageType(data.uploadStorageType || 'persistent');
+        setPersistentStoragePath(data.persistentStoragePath || '');
       }
     } catch (e) {
       console.error('Failed to fetch system settings:', e);
@@ -341,6 +345,8 @@ export default function SettingsTab({
           wordDocTrainingDir: systemWordDocTrainingDir,
           ocrEnabled: ocrEnabled,
           licensePrivateKey: systemLicensePrivateKey,
+          uploadStorageType: uploadStorageType,
+          persistentStoragePath: persistentStoragePath,
         }),
       });
       const data = await res.json();
@@ -1793,6 +1799,94 @@ export default function SettingsTab({
                 Authorized search paths for the local host file scanner, separated by semicolons (e.g. <code style={{ fontSize: '0.65rem' }}>/home/user/project1;/var/docs</code>). Directory paths outside these scopes cannot be traversed for security.
               </span>
             </div>
+
+            {/* ── Upload File Storage Configuration ─────────────────────────────── */}
+            <div style={{
+              display: 'flex', alignItems: 'center', gap: '0.75rem', marginTop: '0.75rem',
+            }}>
+              <div style={{ height: '1px', flex: 1, background: 'var(--border)' }} />
+              <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap', letterSpacing: '0.06em', textTransform: 'uppercase' }}>💾 Upload File Storage</span>
+              <div style={{ height: '1px', flex: 1, background: 'var(--border)' }} />
+            </div>
+
+            {/* Storage Type Toggle */}
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '1rem', marginTop: '0.5rem' }}>
+              <label style={{
+                position: 'relative',
+                display: 'inline-flex',
+                alignItems: 'center',
+                cursor: 'pointer',
+                flexShrink: 0,
+                marginTop: '2px',
+              }}>
+                <input
+                  type="checkbox"
+                  checked={uploadStorageType === 'cloud'}
+                  onChange={e => setUploadStorageType(e.target.checked ? 'cloud' : 'persistent')}
+                  style={{ position: 'absolute', opacity: 0, width: 0, height: 0 }}
+                />
+                <div style={{
+                  width: '44px',
+                  height: '24px',
+                  borderRadius: '12px',
+                  background: uploadStorageType === 'cloud'
+                    ? 'linear-gradient(135deg, #10b981 0%, #047857 100%)'
+                    : 'rgba(255,255,255,0.1)',
+                  border: `1px solid ${uploadStorageType === 'cloud' ? 'rgba(16,185,129,0.5)' : 'rgba(255,255,255,0.15)'}`,
+                  position: 'relative',
+                  transition: 'all 0.3s ease',
+                  boxShadow: uploadStorageType === 'cloud' ? '0 0 12px rgba(16, 185, 129, 0.3)' : 'none',
+                }}>
+                  <div style={{
+                    width: '18px',
+                    height: '18px',
+                    borderRadius: '50%',
+                    background: '#fff',
+                    position: 'absolute',
+                    top: '2px',
+                    left: uploadStorageType === 'cloud' ? '22px' : '3px',
+                    transition: 'left 0.3s ease',
+                    boxShadow: '0 2px 6px rgba(0,0,0,0.3)',
+                  }} />
+                </div>
+              </label>
+
+              <div style={{ flex: 1 }}>
+                <div style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: '0.875rem', marginBottom: '0.35rem' }}>
+                  Use Cloud Storage (Google Cloud Storage)
+                </div>
+                <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.6 }}>
+                  Configure whether uploaded deeds are stored in **Cloud Storage** (Google Cloud Storage) or **Persistent Local Storage** (local server directory).
+                </p>
+              </div>
+            </div>
+
+            {/* Persistent Storage Path Input */}
+            {uploadStorageType === 'persistent' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginTop: '0.5rem' }}>
+                <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  📁 Persistent Storage Path
+                </label>
+                <input
+                  type="text"
+                  value={persistentStoragePath}
+                  onChange={e => setPersistentStoragePath(e.target.value)}
+                  placeholder="Default: ./uploads (or absolute path)"
+                  style={{
+                    background: 'var(--bg-card)',
+                    border: '1px solid var(--border)',
+                    borderRadius: 'var(--radius-sm)',
+                    padding: '0.55rem 0.85rem',
+                    color: 'var(--text-primary)',
+                    fontFamily: 'monospace',
+                    fontSize: '0.8rem',
+                  }}
+                />
+                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', lineHeight: 1.4 }}>
+                  The directory on server disk where uploaded files are permanently stored. Leave empty to use the default server <code style={{ fontSize: '0.65rem' }}>uploads</code> folder.
+                </span>
+              </div>
+            )}
 
             {/* ── Paths & Directories divider ─────────────────────────────── */}
             <div style={{

@@ -43,8 +43,8 @@ export function AuthProvider({ children }) {
   const login = useCallback((data) => {
     const { token, user: userData, ...rest } = data;
     const userPayload = userData || rest;
-    // Explicitly exclude the token from the persisted user JSON
-    const { token: _stripped, ...storableUser } = { ...userPayload, token: undefined };
+    const { token: _, ...storableUser } = { ...userPayload, token: undefined };
+    void _;
     const fullUser = { ...userPayload, token };
 
     localStorage.setItem(AUTH_STORAGE_KEY, token);

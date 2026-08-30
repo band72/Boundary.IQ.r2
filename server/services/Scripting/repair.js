@@ -2494,7 +2494,21 @@ export function extractNamedParcels(docText) {
   for (const split of splits) {
     const text = docText.slice(split.start, split.end).trim();
     if (text.length > 20) {
-      parcels.push({ label: split.label, text });
+      const lowerLabel = String(split.label).toLowerCase();
+      const isException = lowerLabel.includes('exception') || lowerLabel.includes('less');
+      const isEasement = lowerLabel.includes('easement');
+      const role = isException ? 'exception' : (isEasement ? 'easement' : 'parent');
+      const parcelId = (isNaN(split.label) && !split.label.includes('_')) ? `Parcel ${split.label}` : split.label;
+
+      parcels.push({
+        label: split.label,
+        parcelId,
+        ParcelId: parcelId,
+        role,
+        isException,
+        isEasement,
+        text
+      });
     }
   }
 

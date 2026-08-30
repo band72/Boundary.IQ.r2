@@ -18,6 +18,7 @@ import { StatsRefreshProvider } from './hooks/useStatsRefresh.jsx';
 import { useLocalStorage } from './hooks/useLocalStorage';
 import { AuthProvider } from './context/AuthProvider';
 import { useAuthContext } from './context/AuthContext';
+import { AuthPluginProvider } from './plugins';
 import { API } from './config.js';
 
 // ─── Tab Error Boundary ────────────────────────────────────────────────────────
@@ -152,11 +153,13 @@ const hasAccess = (user, tab) =>
   hasRoleAccess(user, tab.minRole) &&
   (user?.role === 'admin' || userPlanRank(user) >= (PLAN_RANK[tab.minPlan] ?? 0));
 
-// ── Root export — wraps everything in AuthProvider ────────────────────────────
+// ── Root export — wraps everything in AuthProvider & AuthPluginProvider ────────
 export default function App() {
   return (
     <AuthProvider>
-      <AppShell />
+      <AuthPluginProvider>
+        <AppShell />
+      </AuthPluginProvider>
     </AuthProvider>
   );
 }

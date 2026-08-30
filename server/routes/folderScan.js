@@ -9,9 +9,15 @@ import { v4 as uuidv4 } from 'uuid';
 import { runRepairPipeline, extractNamedParcels, detectOpenEnded } from '../services/Scripting/repair.js';
 import * as legalWriter from '../services/Scripting/legalWriter.js';
 import { isWordDocument } from '../services/docConversion.js';
+import * as lockService from '../services/lockService.js';
+import * as geminiVision from '../services/geminiVision.js';
+import * as db from '../services/diagnosticsDb.js';
+import * as output from '../services/output.js';
+import { resolvePathCaseInsensitive } from '../services/pathUtils.js';
 import {
   safeParseJson, getCountyVal, getStateVal, validatePath, getPartFamily,
-  acquireLock, releaseLock, saveDeedLogWrapper, getOrCreateOutputFolder, updateProjectReferences
+  acquireLock, releaseLock, saveDeedLogWrapper, getOrCreateOutputFolder, updateProjectReferences,
+  getAllowedRoots,
 } from '../services/folderScanService.js';
 // Module-level map: base deed name → last station {northing, easting} of Part A/B etc.
 // Enables multi-part deed chaining (Rec 4) without cross-request state or DB changes.

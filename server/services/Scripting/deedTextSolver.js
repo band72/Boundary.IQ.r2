@@ -10,6 +10,7 @@ import * as bp from './bearingParser.js';
 import * as platLookup from '../platLookupService.js';
 import * as plssParser from '../plssParser.js';
 import * as legalWriter from './legalWriter.js';
+import { defaultRegistry } from '../../plugins/index.js';
 import { extractRaw, getActiveProvider, getActiveModel, setProvider } from '../llm/dispatcher.js';
 import { tryScrivenerErrorSolver } from './repair.js';
 import { interceptors } from './interceptors.js';
@@ -806,9 +807,72 @@ export async function solveDeedText(deedText, model, options = {}) {
     }
   }
 
-  // ── Try Plat Lookup for PLSS/Section descriptions first ───────────────────
-  const plssParsed = plssParser.parsePlss(deedText);
+  // ── Try Alliquot Plugin / Plat Lookup for PLSS/Section descriptions first ─
   const hasThence = /THENCE/i.test(deedText);
+  if (!hasThence) {
+    try {
+      const aliquotResult = await defaultRegistry.executeBail('aliquot:solve', deedText);
+      if (aliquotResult && aliquotResult.courses?.length > 0) {
+        const elapsedMs = Date.now() - startTime;
+        log.info({ netAcreage: aliquotResult.netAcreage, section: aliquotResult.section }, 'Alliquot Plugin decomposed PLSS deed');
+
+        const traverseResult = traverseSvc.compute({
+          pointOfBeginning: pob,
+          courses: aliquotResult.courses,
+          units,
+          isOpenEnded: false
+        });
+
+        const correctionTable = aliquotResult.courses.map((c, i) => ({
+          courseNumber: i + 1,
+          bearing: c.bearing,
+          distance: c.distance,
+          status: 'ORIGINAL',
+          originalBearing: c.bearing,
+          originalDistance: c.distance,
+          hypothesis: null
+        }));
+
+        return {
+          status: 'PASS',
+          model: 'alliquot-plugin',
+          elapsedMs,
+          originalCourses: aliquotResult.courses,
+          pob,
+          units,
+          repairedCourses: aliquotResult.courses,
+          correctionTable,
+          steps: (aliquotResult.cotSteps || []).map(step => ({ hypothesis: 'ALIQUOT_DECOMPOSITION', note: step })),
+          primaryHypothesis: 'PLSS_ALIQUOT_DECOMPOSITION',
+          traverse: {
+            stations: traverseResult.stations,
+            adjustedStations: traverseResult.adjustedStations,
+            closure: traverseResult.closure,
+            perimeter: traverseResult.perimeter,
+            areaAcres: aliquotResult.netAcreage || traverseResult.areaAcres,
+            areaSqFt: aliquotResult.netSqFt || traverseResult.areaSqFt,
+          },
+          trustScore: 100,
+          trustLevel: 'HIGH',
+          legalDescription: deedText,
+          aliquotResult,
+          finalExtraction: {
+            courses: aliquotResult.courses,
+            classification: 'SECTION_BREAKDOWN',
+            parcelDescription: aliquotResult.legalDescription || deedText,
+            county: options.county || 'Leon County',
+            state: options.state || 'FL',
+            units,
+            basisOfBearings: 'PLSS Grid North'
+          }
+        };
+      }
+    } catch (pluginErr) {
+      log.warn({ err: pluginErr.message }, 'Alliquot plugin execution failed, continuing...');
+    }
+  }
+
+  const plssParsed = plssParser.parsePlss(deedText);
   if (plssParsed && plssParsed.township && plssParsed.range && plssParsed.section && !hasThence) {
     log.info('Detected PLSS description. Routing to PlatLookupService...');
     try {

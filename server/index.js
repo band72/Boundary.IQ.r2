@@ -45,10 +45,11 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import { spawn } from 'child_process';
 
-// ── Services ──────────────────────────────────────────────────────────────────
+// ── Services & Plugins ────────────────────────────────────────────────────────
 import * as gemini from './services/geminiVision.js';
 import * as diagnosticsDb from './services/diagnosticsDb.js';
 import * as ollamaSvc from './services/ollamaVision.js';
+import { defaultRegistry, registerAuthPlugins, AlliquotPlugin } from './plugins/index.js';
 
 // ── Route modules ─────────────────────────────────────────────────────────────
 import healthRouter from './routes/health.js';
@@ -131,6 +132,16 @@ try {
   setInterval(() => diagnosticsDb.purgeExpiredSessions(), 24 * 60 * 60 * 1000);
 } catch (ex) {
   logger.error({ err: ex }, '✗ Failed to initialize diagnostics database');
+}
+
+// ── Initialize Plugins Architecture ──────────────────────────────────────────
+try {
+  await registerAuthPlugins(defaultRegistry);
+  await defaultRegistry.register(new AlliquotPlugin());
+  await defaultRegistry.initAll();
+  logger.info(`✓ Plugins initialized: ${defaultRegistry.list().map(p => p.name).join(', ')}`);
+} catch (ex) {
+  logger.error({ err: ex }, '✗ Failed to initialize plugins');
 }
 
 // ── Ensure Uploads Folder Exists ──────────────────────────────────────────────

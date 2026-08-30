@@ -945,3 +945,254 @@ export function detectSelfIntersection(stations) {
   }
   return false;
 }
+
+// ─── Parcel Splitting & Topology Engine ────────────────────────────────────────
+
+/**
+ * Calculates Shoelace area from an array of station/coordinate points.
+ * @param {Array<{northing: number, easting: number}>} points
+ * @returns {{ areaSqFt: number, areaAcres: number }}
+ */
+export function calculateShoelaceArea(points) {
+  if (!points || points.length < 3) {
+    return { areaSqFt: 0, areaAcres: 0 };
+  }
+  let area = 0;
+  const n = points.length;
+  for (let i = 0; i < n; i++) {
+    const p1 = points[i];
+    const p2 = points[(i + 1) % n];
+    const e1 = p1.easting ?? p1.x ?? 0;
+    const n1 = p1.northing ?? p1.y ?? 0;
+    const e2 = p2.easting ?? p2.x ?? 0;
+    const n2 = p2.northing ?? p2.y ?? 0;
+    area += (e1 * n2) - (e2 * n1);
+  }
+  const areaSqFt = Math.abs(area) / 2.0;
+  return {
+    areaSqFt,
+    areaAcres: areaSqFt / 43560.0
+  };
+}
+
+/**
+ * Splits a closed parcel polygon using a line passing through a pivot point with a specified bearing.
+ */
+export function splitParcelByBearing(stations, pivotPoint, bearingStr) {
+  if (!stations || stations.length < 3) {
+    throw new Error('Valid closed polygon with at least 3 stations required for split.');
+  }
+  
+  const parsedBrg = bp.parse(bearingStr);
+  const azRad = parsedBrg.azimuthRad;
+  const dirN = Math.cos(azRad);
+  const dirE = Math.sin(azRad);
+  
+  // Clean polygon stations (remove duplicated last station if present)
+  let pts = stations.map(s => ({ northing: s.northing, easting: s.easting }));
+  const pFirst = pts[0];
+  const pLast = pts[pts.length - 1];
+  if (Math.abs(pFirst.northing - pLast.northing) < 1e-4 && Math.abs(pFirst.easting - pLast.easting) < 1e-4) {
+    pts = pts.slice(0, pts.length - 1);
+  }
+  
+  const intersections = [];
+  const n = pts.length;
+  
+  for (let i = 0; i < n; i++) {
+    const p1 = pts[i];
+    const p2 = pts[(i + 1) % n];
+    
+    // Segment vector (p1 -> p2)
+    const segN = p2.northing - p1.northing;
+    const segE = p2.easting - p1.easting;
+    
+    // Line 1: pivotPoint + t * dir
+    // Line 2: p1 + u * seg
+    const det = dirN * segE - dirE * segN;
+    if (Math.abs(det) < 1e-9) continue; // Parallel
+    
+    const dN = p1.northing - pivotPoint.northing;
+    const dE = p1.easting - pivotPoint.easting;
+    
+    const u = (dN * dirE - dE * dirN) / det;
+    
+    if (u >= 0 && u <= 1) {
+      const t = (dN * segE - dE * segN) / det;
+      const intN = p1.northing + u * segN;
+      const intE = p1.easting + u * segE;
+      intersections.push({ edgeIndex: i, u, t, northing: intN, easting: intE });
+    }
+  }
+  
+  intersections.sort((a, b) => a.edgeIndex - b.edgeIndex);
+  
+  if (intersections.length < 2) {
+    throw new Error('Cut line does not intersect parcel polygon boundary at two points.');
+  }
+  
+  const int1 = intersections[0];
+  const int2 = intersections[1];
+  
+  // Construct Sub-Polygon 1
+  const poly1 = [];
+  poly1.push({ northing: int1.northing, easting: int1.easting });
+  poly1.push({ northing: int2.northing, easting: int2.easting });
+  for (let idx = int2.edgeIndex + 1; idx <= int1.edgeIndex + n; idx++) {
+    const currIdx = idx % n;
+    poly1.push(pts[currIdx]);
+    if (currIdx === int1.edgeIndex && idx !== int2.edgeIndex + 1) break;
+  }
+  
+  // Construct Sub-Polygon 2
+  const poly2 = [];
+  poly2.push({ northing: int2.northing, easting: int2.easting });
+  poly2.push({ northing: int1.northing, easting: int1.easting });
+  for (let idx = int1.edgeIndex + 1; idx <= int2.edgeIndex + n; idx++) {
+    const currIdx = idx % n;
+    poly2.push(pts[currIdx]);
+    if (currIdx === int2.edgeIndex && idx !== int1.edgeIndex + 1) break;
+  }
+  
+  const area1 = calculateShoelaceArea(poly1);
+  const area2 = calculateShoelaceArea(poly2);
+  
+  return {
+    parcelA: { stations: poly1, ...area1 },
+    parcelB: { stations: poly2, ...area2 },
+    cutPoints: [
+      { northing: int1.northing, easting: int1.easting },
+      { northing: int2.northing, easting: int2.easting }
+    ]
+  };
+}
+
+/**
+ * Splits a parcel into a target acreage by moving a line parallel to a reference edge.
+ */
+export function splitParcelByTargetArea(stations, refEdgeIndex, targetAreaAcres) {
+  if (!stations || stations.length < 3) {
+    throw new Error('Valid closed polygon required for area split.');
+  }
+  
+  const totalArea = calculateShoelaceArea(stations);
+  const targetAreaSqFt = targetAreaAcres * 43560.0;
+  
+  if (targetAreaSqFt >= totalArea.areaSqFt) {
+    throw new Error(`Target area (${targetAreaAcres} acres) must be smaller than total parcel area (${totalArea.areaAcres.toFixed(3)} acres).`);
+  }
+  
+  let pts = stations.map(s => ({ northing: s.northing, easting: s.easting }));
+  const pFirst = pts[0];
+  const pLast = pts[pts.length - 1];
+  if (Math.abs(pFirst.northing - pLast.northing) < 1e-4 && Math.abs(pFirst.easting - pLast.easting) < 1e-4) {
+    pts = pts.slice(0, pts.length - 1);
+  }
+  
+  const n = pts.length;
+  const edgeIdx = refEdgeIndex % n;
+  const p1 = pts[edgeIdx];
+  const p2 = pts[(edgeIdx + 1) % n];
+  
+  const dN = p2.northing - p1.northing;
+  const dE = p2.easting - p1.easting;
+  const edgeLength = Math.sqrt(dN * dN + dE * dE);
+  if (edgeLength === 0) throw new Error('Invalid reference edge of 0 length.');
+  
+  // Reference edge bearing
+  const refAzRad = Math.atan2(dE, dN);
+  const refBrgStr = bp.toDisplayString((refAzRad * 180 / Math.PI + 360) % 360);
+  
+  // Perpendicular unit vector (pointing into polygon)
+  const perpN_R = dE / edgeLength;
+  const perpE_R = -dN / edgeLength;
+  
+  let bestPerp = { n: perpN_R, e: perpE_R };
+  try {
+    const testPivotR = { northing: p1.northing + perpN_R * (edgeLength * 0.1), easting: p1.easting + perpE_R * (edgeLength * 0.1) };
+    const resR = splitParcelByBearing(pts, testPivotR, refBrgStr);
+    if (!resR || resR.parcelA.areaSqFt < 1.0) {
+      bestPerp = { n: -perpN_R, e: -perpE_R };
+    }
+  } catch {
+    bestPerp = { n: -perpN_R, e: -perpE_R };
+  }
+  
+  // Monotonic binary search over setback distance [0, maxBound]
+  let low = 0;
+  let high = edgeLength * 1.5;
+  let bestResult = null;
+  let bestDist = 0;
+  
+  for (let iter = 0; iter < 60; iter++) {
+    const mid = (low + high) / 2;
+    const pivot = {
+      northing: p1.northing + bestPerp.n * mid,
+      easting: p1.easting + bestPerp.e * mid
+    };
+    
+    try {
+      const splitRes = splitParcelByBearing(pts, pivot, refBrgStr);
+      const currentArea = splitRes.parcelA.areaSqFt;
+      const diff = currentArea - targetAreaSqFt;
+      
+      bestResult = splitRes;
+      bestDist = mid;
+      
+      if (Math.abs(diff) < 1.0) break;
+      
+      if (currentArea < targetAreaSqFt) {
+        low = mid;
+      } else {
+        high = mid;
+      }
+    } catch {
+      high = mid;
+    }
+  }
+  
+  if (!bestResult) {
+    throw new Error('Unable to compute target area split along reference edge.');
+  }
+  
+  return {
+    parcelA: bestResult.parcelA,
+    parcelB: bestResult.parcelB,
+    cutPoints: bestResult.cutPoints,
+    setbackDistance: Math.abs(bestDist),
+    targetAreaAcres
+  };
+}
+
+
+/**
+ * Clips exceptions ("Less & Except" areas) from a parent parcel polygon.
+ */
+export function clipParcelExceptions(parentStations, exceptionStationArrays = []) {
+  const parentArea = calculateShoelaceArea(parentStations);
+  let totalExceptionAreaSqFt = 0;
+  
+  const exceptionDetails = (exceptionStationArrays || []).map((excStations, idx) => {
+    const area = calculateShoelaceArea(excStations);
+    totalExceptionAreaSqFt += area.areaSqFt;
+    return {
+      index: idx + 1,
+      stations: excStations,
+      areaSqFt: area.areaSqFt,
+      areaAcres: area.areaAcres
+    };
+  });
+  
+  const netAreaSqFt = Math.max(0, parentArea.areaSqFt - totalExceptionAreaSqFt);
+  
+  return {
+    parentAreaSqFt: parentArea.areaSqFt,
+    parentAreaAcres: parentArea.areaAcres,
+    totalExceptionAreaSqFt,
+    totalExceptionAreaAcres: totalExceptionAreaSqFt / 43560.0,
+    netAreaSqFt,
+    netAreaAcres: netAreaSqFt / 43560.0,
+    exceptions: exceptionDetails
+  };
+}
+

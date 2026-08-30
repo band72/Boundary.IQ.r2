@@ -1695,7 +1695,7 @@ export default function ScriptingTab() {
       if (!trimmed || trimmed.startsWith('!') || trimmed.startsWith('#') || trimmed.startsWith('//')) return false;
       const parts = trimmed.split(/\s+/);
       const cmd = parts[0];
-      return cmd === 'TRAV' || cmd === 'STN' || cmd === 'BD' || cmd === 'NE' || cmd === 'NEZ' || cmd === 'BEG' || cmd === 'END' || cmd === 'TRANS' || cmd === 'ROTATE' || cmd === 'MAPCHK' || cmd === 'RKRK' || cmd === 'ARCARC' || cmd === 'SAVE' || cmd === 'XC';
+      return cmd === 'TRAV' || cmd === 'STN' || cmd === 'BD' || cmd === 'NE' || cmd === 'NEZ' || cmd === 'BEG' || cmd === 'END' || cmd === 'TRANS' || cmd === 'ROTATE' || cmd === 'MAPCHK' || cmd === 'RKRK' || cmd === 'ARCARC' || cmd === 'SAVE' || cmd === 'XC' || cmd === 'SPLIT' || cmd === 'CUT' || cmd === 'INTSEC';
     });
 
     if (isCogoScript) {
@@ -1714,6 +1714,15 @@ export default function ScriptingTab() {
         const cleanLine = trimmed.replace(/\s+/g, ' ');
         const parts = cleanLine.split(' ');
         const cmd = parts[0].toUpperCase();
+
+        if (cmd === 'SPLIT' || cmd === 'CUT' || cmd === 'INTSEC') {
+          cogoFiguresList.push({
+            name: parts[1] || 'SPLIT_BOUNDARY',
+            type: 'SplitCommand',
+            raw: cleanLine
+          });
+          return;
+        }
         
         if (['AP', 'DEL', 'DISP', 'INV', 'LIST'].includes(cmd)) {
           return;

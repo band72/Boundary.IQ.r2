@@ -647,21 +647,33 @@ export function generateCombinedDxf(parcels) {
 
   parcels.forEach((parcel, parcelIdx) => {
     // Generate clean safe name for layer naming
-    const rawName = parcel.parcelName || parcel.fileName || `PARCEL_${parcelIdx + 1}`;
+    const rawName = parcel.parcelId || parcel.ParcelId || parcel.parcelName || parcel.name || parcel.label || parcel.fileName || `PARCEL_${parcelIdx + 1}`;
     const safeName = rawName.replace(/[^a-zA-Z0-9_\-]/g, '_').toUpperCase();
 
     // Define unique layer names for this parcel
-    const layerBoundary = `C-PROP-LINE-${safeName}`;
+    const isException = parcel.isException || parcel.role === 'exception' || safeName.includes('EXCEPTION') || safeName.includes('LESS');
+    const isEasement = parcel.isEasement || parcel.role === 'easement' || safeName.includes('EASEMENT');
+    
+    const layerPrefix = isException ? 'C-PROP-EXC' : (isEasement ? 'C-PROP-EASE' : 'C-PROP-LINE');
+    const layerBoundary = `${layerPrefix}-${safeName}`;
     const layerText = `C-PROP-ANNO-${safeName}`;
     const layerPoints = `C-PROP-NODE-${safeName}`;
     const layerError = `C-PROP-ERR-${safeName}`;
 
-    // Select color for this parcel boundary (cycle through colors)
+    // Select color and linetype for boundary
     const isOverallBoundary = safeName.includes('OVERALL_BOUNDARY') || safeName.includes('OUTER_BOUNDARY');
-    const boundaryColor = isOverallBoundary ? Drawing.ACI.WHITE : colors[parcelIdx % colors.length];
-    const heavyWidth = isOverallBoundary ? textScale * 0.24 : textScale * 0.10;
+    let boundaryColor = isOverallBoundary ? Drawing.ACI.WHITE : colors[parcelIdx % colors.length];
+    let lineType = 'CONTINUOUS';
+    
+    if (isException) {
+      boundaryColor = Drawing.ACI.RED;
+      lineType = 'DASHED';
+    } else if (isEasement) {
+      boundaryColor = Drawing.ACI.MAGENTA;
+      lineType = 'DASHED';
+    }
 
-    d.addLayer(layerBoundary, boundaryColor, 'CONTINUOUS');
+    d.addLayer(layerBoundary, boundaryColor, lineType);
     d.addLayer(layerText, Drawing.ACI.CYAN, 'CONTINUOUS');
     d.addLayer(layerPoints, Drawing.ACI.GREEN, 'CONTINUOUS');
     d.addLayer(layerError, Drawing.ACI.RED, 'DASHED');
@@ -673,6 +685,7 @@ export function generateCombinedDxf(parcels) {
     if (pts.length < 2) return;
 
     let lineCount = 0, curveCount = 0;
+    const heavyWidth = textScale * 0.12;
 
     for (let i = 0; i < courses.length; i++) {
       const course = courses[i];

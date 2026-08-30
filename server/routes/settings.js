@@ -30,10 +30,13 @@ router.get('/model', asyncHandler(async (req, res) => {
   const openAiStatus = await ollamaSvc.getStatusOpenAI(openAiBaseUrl);
 
   const geminiModels = [
-    { id: 'gemini-3.5-flash',       name: 'Gemini 3.5 Flash',       provider: 'gemini', description: 'Next-generation high-speed multimodal model (Default)' },
+    { id: 'gemini-3.7-flash',       name: 'Gemini 3.7 Flash',       provider: 'gemini', description: 'Latest high-speed multimodal reasoning model (Recommended)' },
+    { id: 'gemini-3.7-pro',         name: 'Gemini 3.7 Pro',         provider: 'gemini', description: 'Latest flagship multimodal thinking model' },
+    { id: 'gemini-3.5-flash',       name: 'Gemini 3.5 Flash',       provider: 'gemini', description: 'Next-generation high-speed multimodal model' },
     { id: 'gemini-3.5-pro',         name: 'Gemini 3.5 Pro',         provider: 'gemini', description: 'Flagship reasoning model (Enterprise Preview)' },
     { id: 'gemini-2.5-flash',       name: 'Gemini 2.5 Flash',       provider: 'gemini', description: 'Fast, cost-effective multimodal model' },
     { id: 'gemini-2.5-pro',         name: 'Gemini 2.5 Pro',         provider: 'gemini', description: 'Flagship high-capability reasoning model' },
+    { id: 'gemini-2.0-flash',       name: 'Gemini 2.0 Flash',       provider: 'gemini', description: 'Next-gen multimodal workhorse model' },
     { id: 'gemini-1.5-pro',         name: 'Gemini 1.5 Pro',         provider: 'gemini', description: 'Production-grade high-capability reasoning model' },
     { id: 'gemini-1.5-flash',       name: 'Gemini 1.5 Flash',       provider: 'gemini', description: 'Fast, light previous-generation multimodal model' },
     { id: 'gemini-1.5-flash-8b',    name: 'Gemini 1.5 Flash 8B',    provider: 'gemini', description: 'Ultra-fast, light multimodal model' },

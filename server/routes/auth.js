@@ -35,6 +35,16 @@ import {
 const log = createChildLogger('auth');
 const router = Router();
 
+function parseCookies(cookieHeader) {
+  const list = {};
+  if (!cookieHeader) return list;
+  cookieHeader.split(';').forEach(cookie => {
+    const parts = cookie.split('=');
+    list[parts.shift().trim()] = decodeURIComponent(parts.join('='));
+  });
+  return list;
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 // req.ip is resolved by Express via 'trust proxy 1' (set in index.js), which
 // already extracts the correct client IP from x-forwarded-for safely.

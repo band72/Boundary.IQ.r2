@@ -421,7 +421,7 @@ export default function LandingPage({ onEnterApp }) {
         }}>
           <span>&copy; {new Date().getFullYear()} Boundary.IQ. All rights reserved.</span>
           <div style={{ display: 'flex', gap: '1.25rem' }}>
-            <a href="https://aistudio.google.com/" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--text-muted)', textDecoration: 'none' }}>Google AI Studio</a>
+            <a href="https://www.banks.land" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--text-muted)', textDecoration: 'none' }}>banks.land</a>
             <span style={{ color: 'rgba(255,255,255,0.1)' }}>|</span>
             <span style={{ color: 'var(--text-muted)' }}>Powered by GeometryEngine</span>
           </div>

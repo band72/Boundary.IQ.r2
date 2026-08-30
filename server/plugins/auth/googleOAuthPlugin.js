@@ -5,8 +5,9 @@
 
 import { BasePlugin } from '../base/BasePlugin.js';
 import { OAuth2Client } from 'google-auth-library';
+import crypto from 'crypto';
 import { GOOGLE_CLIENT_ID } from '../../config.js';
-import { getUserByGoogleId, getUserByEmail, createUser, linkGoogleAccount } from '../../services/db/users.js';
+import { findUserByUsername, createUser } from '../../services/db/users.js';
 import { createSession } from '../../services/db/sessions.js';
 import { logAudit } from '../../services/db/audit.js';
 
@@ -18,7 +19,7 @@ export class GoogleOAuthPlugin extends BasePlugin {
       description: 'Google OAuth 2.0 Identity Token authentication provider'
     });
     this.clientId = clientId;
-    this.oauthClient = new OAuth2Client(clientId);
+    this.oauthClient = clientId ? new OAuth2Client(clientId) : null;
   }
 
   getHooks() {
@@ -45,37 +46,17 @@ export class GoogleOAuthPlugin extends BasePlugin {
           throw new Error('Invalid Google ID Token payload.');
         }
 
-        const { sub: googleId, email, name, picture } = payload;
+        const email = payload.email;
         if (!email) {
-          throw new Error('Google account does not provide a verified email.');
+          throw new Error('Google account does not provide an email.');
         }
 
-        // 1. Look up user by Google ID
-        let user = await getUserByGoogleId(googleId);
-
-        // 2. If not found, look up by email and link
+        let user = await findUserByUsername(email);
         if (!user) {
-          user = await getUserByEmail(email);
-          if (user) {
-            await linkGoogleAccount(user.id, googleId);
-          }
+          user = await createUser(email, crypto.randomBytes(32).toString('hex'));
         }
 
-        // 3. If still not found, auto-provision user
-        if (!user) {
-          user = await createUser({
-            username: email.split('@')[0],
-            email,
-            displayName: name || email.split('@')[0],
-            googleId,
-            role: 'user',
-            plan: 'free',
-            avatarUrl: picture
-          });
-        }
-
-        const token = await createSession({
-          userId: user.id,
+        const token = await createSession(user.id, {
           ipAddress: ipAddress || '127.0.0.1',
           userAgent: userAgent || 'BoundaryIQ-Client'
         });
@@ -94,8 +75,7 @@ export class GoogleOAuthPlugin extends BasePlugin {
             username: user.username,
             displayName: user.displayName || user.username,
             role: user.role,
-            plan: user.plan || 'free',
-            email: user.email
+            plan: user.plan || 'free'
           },
           token
         };

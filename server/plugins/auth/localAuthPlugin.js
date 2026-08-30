@@ -4,7 +4,7 @@
  */
 
 import { BasePlugin } from '../base/BasePlugin.js';
-import { getUserByUsername, verifyPassword } from '../../services/db/users.js';
+import { findUserByUsername, verifyUser } from '../../services/db/users.js';
 import { createSession } from '../../services/db/sessions.js';
 import { logAudit } from '../../services/db/audit.js';
 
@@ -30,18 +30,13 @@ export class LocalAuthPlugin extends BasePlugin {
           throw new Error('Username and password are required.');
         }
 
-        const user = await getUserByUsername(username);
+        const user = await verifyUser(username, password);
         if (!user) {
           throw new Error('Invalid username or password.');
         }
 
         if (user.isActive === 0) {
           throw new Error('This account has been disabled. Please contact support.');
-        }
-
-        const isValid = await verifyPassword(user, password);
-        if (!isValid) {
-          throw new Error('Invalid username or password.');
         }
 
         // Create user session token

@@ -5,13 +5,11 @@ import { useLocalStorage } from '../hooks/useLocalStorage';
 import { useStatsRefresh } from '../hooks/useStatsRefresh.jsx';
 import { API } from '../config';
 import FolderBrowserModal from './FolderBrowserModal';
-import EasyReaderTab from './EasyReaderTab';
 import { performFrontendOcr } from '../utils/ocr';
 import { getAuthHeaders as getHeaders } from '../api';
 
 export default function BatchDeedTab() {
   const { triggerStatsRefresh } = useStatsRefresh();
-  const [viewMode, setViewMode] = useLocalStorage('boundaryiq_batch_view', 'easy'); // 'easy' | 'advanced'
   const [files, setFiles]       = useState([]);     // File[]
   const [drag, setDrag]         = useState(false);
   const [pobN]         = useLocalStorage('boundaryiq_batch_pobn', '5000.00');
@@ -1149,42 +1147,6 @@ export default function BatchDeedTab() {
         .filter(r => !filterFailedOnly || r.status !== 'success')
     : [];
 
-  const modeToggle = (
-    <div style={{ display: 'inline-flex', border: '1px solid var(--border)', borderRadius: '0.5rem', overflow: 'hidden' }}>
-      {[['easy', '⚡ Easy Reader'], ['advanced', '🛠 Advanced']].map(([m, label]) => (
-        <button
-          key={m}
-          type="button"
-          onClick={() => setViewMode(m)}
-          style={{
-            padding: '0.4rem 0.9rem', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer', border: 'none',
-            background: viewMode === m ? 'var(--accent)' : 'transparent',
-            color: viewMode === m ? '#fff' : 'var(--text-muted)',
-          }}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
-  );
-
-  if (viewMode === 'easy') {
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-        <div>
-          <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', margin: '0 0 0.5rem 0', color: 'var(--text-primary)', fontSize: '1.5rem' }}>
-            📦 Batch Deed
-          </h1>
-          <p style={{ margin: '0 0 0.75rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
-            Paste your Google API key, upload deeds, and download the results.
-          </p>
-          {modeToggle}
-        </div>
-        <EasyReaderTab />
-      </div>
-    );
-  }
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
       {/* Title Header */}
@@ -1192,10 +1154,9 @@ export default function BatchDeedTab() {
         <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', margin: '0 0 0.5rem 0', color: 'var(--text-primary)', fontSize: '1.5rem' }}>
           📦 Batch Deed
         </h1>
-        <p style={{ margin: '0 0 0.75rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+        <p style={{ margin: 0, color: 'var(--text-muted)', lineHeight: 1.5 }}>
           Folder scan & batch deed processing pipeline
         </p>
-        {modeToggle}
       </div>
 
       {/* ── Point of Reference & Coordinate Alignment ── */}

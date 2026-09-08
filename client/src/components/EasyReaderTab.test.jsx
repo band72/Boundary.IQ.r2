@@ -9,8 +9,9 @@ beforeEach(() => {
 describe('EasyReaderTab', () => {
   it('renders the three guided steps', () => {
     render(<EasyReaderTab />);
-    expect(screen.getByText(/Google API key/i)).toBeInTheDocument();
-    expect(screen.getByText(/Upload deeds/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Easy Reader/i })).toBeInTheDocument();
+    expect(screen.getByText(/1 · Google API key/i)).toBeInTheDocument();
+    expect(screen.getByText(/2 · Upload deeds/i)).toBeInTheDocument();
     expect(screen.getByText(/Choose files or drag & drop/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Submit/i })).toBeInTheDocument();
   });

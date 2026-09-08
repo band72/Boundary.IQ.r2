@@ -191,6 +191,15 @@ export default function EasyReaderTab() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+      <div>
+        <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', margin: '0 0 0.5rem 0', color: 'var(--text-primary)', fontSize: '1.5rem' }}>
+          ⚡ Easy Reader
+        </h1>
+        <p style={{ margin: 0, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+          Paste your Google API key, upload deeds, and download the results.
+        </p>
+      </div>
+
       {/* Step 1 — API key */}
       <div className="card">
         <div className="card-header">

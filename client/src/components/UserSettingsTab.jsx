@@ -10,6 +10,7 @@ const PANEL_DEFS = [
   { id: 'plat',      icon: '🛰️', label: 'Plat Extraction',         desc: 'AI-powered OCR for boundary images and PDFs',           minRole: 'user',  status: 'testing' },
   { id: 'writer',    icon: '✍️', label: 'Legal Description Writer', desc: 'Generate professional registry legal text',              minRole: 'user',  status: 'testing' },
   { id: 'batch',     icon: '📦', label: 'Batch Deed',               desc: 'Folder scan & batch deed processing pipeline',           minRole: 'user',  status: 'testing' },
+  { id: 'easyreader',icon: '⚡', label: 'Easy Reader',              desc: 'Bring-your-own-key batch deed reader with a results grid', minRole: 'user',  status: 'live'    },
   { id: 'dashboard', icon: '📊', label: 'Dashboard',                desc: 'Processing statistics and deed review panel',           minRole: 'user',  status: 'testing' },
 ];
 

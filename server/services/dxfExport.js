@@ -1,6 +1,19 @@
 import fs from 'fs';
 import path from 'path';
 import * as bp from './Scripting/bearingParser.js';
+import { createChildLogger } from '../logger.js';
+
+const log = createChildLogger('dxfExport');
+
+// Supported output formats. R12 (AC1009) is the maximally-compatible default;
+// R2000 (AC1015) preserves mixed-case / long layer names and emits LWPOLYLINE.
+export const DXF_VERSIONS = { R12: 'AC1009', R2000: 'AC1015' };
+
+function normalizeDxfVersion(v) {
+  const key = String(v || 'R12').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (key === 'R2000' || key === 'AC1015' || key === '2000') return 'R2000';
+  return 'R12';
+}
 
 class Drawing {
   static ACI = {
@@ -13,11 +26,17 @@ class Drawing {
     WHITE: 7
   };
 
-  constructor() {
+  constructor(opts = {}) {
     this.layers = {};
     this.activeLayer = '0';
     this.entities = [];
+    this.version = normalizeDxfVersion(opts.version ?? opts.dxfVersion);
     this.addLayer('0', 7);
+  }
+
+  /** R12 requires uppercase, spaceless layer names; R2000 preserves them. */
+  layerName(name) {
+    return this.version === 'R12' ? String(name).toUpperCase() : String(name);
   }
 
   addLayer(name, color, lineType = 'CONTINUOUS') {
@@ -91,53 +110,88 @@ class Drawing {
     return this;
   }
 
+  /**
+   * True circular arc. Angles are degrees CCW from +X (DXF convention).
+   * Valid since R12, so it round-trips radius/delta in any CAD reader.
+   */
+  drawArc(cx, cy, radius, startAngDeg, endAngDeg) {
+    this.entities.push({
+      type: 'ARC',
+      layer: this.activeLayer,
+      x: parseFloat(cx) || 0,
+      y: parseFloat(cy) || 0,
+      r: parseFloat(radius) || 1,
+      start: parseFloat(startAngDeg) || 0,
+      end: parseFloat(endAngDeg) || 0,
+    });
+    return this;
+  }
+
   toDxfString() {
+    const R12 = this.version === 'R12';
     const lines = [];
+
+    // Lazy hex handle allocator (R2000 requires handles on records + entities).
+    let handleSeq = 0x100;
+    const nextHandle = () => (handleSeq++).toString(16).toUpperCase();
+    const emitHandle = () => { if (!R12) lines.push('  5', nextHandle()); };
+    const sub = (...names) => { if (!R12) for (const n of names) lines.push('100', n); };
 
     // ── HEADER SECTION ──────────────────────────────────────────────────────────
     lines.push('  0', 'SECTION');
     lines.push('  2', 'HEADER');
     lines.push('  9', '$ACADVER');
-    lines.push('  1', 'AC1009'); // AutoCAD R12 (most compatible)
+    lines.push('  1', R12 ? DXF_VERSIONS.R12 : DXF_VERSIONS.R2000);
     lines.push('  9', '$INSUNITS');
     lines.push(' 70', '2'); // 2 = feet
+    if (!R12) { lines.push('  9', '$HANDSEED', '  5', 'FFFF'); }
     lines.push('  0', 'ENDSEC');
 
     // ── TABLES SECTION ──────────────────────────────────────────────────────────
     lines.push('  0', 'SECTION');
     lines.push('  2', 'TABLES');
-    
+
     // LAYER TABLE
     lines.push('  0', 'TABLE');
     lines.push('  2', 'LAYER');
+    emitHandle();
+    sub('AcDbSymbolTable');
     lines.push(' 70', String(Object.keys(this.layers).length));
-    
+
     for (const [name, lyr] of Object.entries(this.layers)) {
       lines.push('  0', 'LAYER');
-      lines.push('  2', name.toUpperCase());
+      emitHandle();
+      sub('AcDbSymbolTableRecord', 'AcDbLayerTableRecord');
+      lines.push('  2', this.layerName(name));
       lines.push(' 70', '0');
       lines.push(' 62', String(lyr.color));
       lines.push('  6', lyr.lineType);
     }
-    
+
     lines.push('  0', 'ENDTAB');
-    
+
     // LTYPE TABLE
     lines.push('  0', 'TABLE');
     lines.push('  2', 'LTYPE');
+    emitHandle();
+    sub('AcDbSymbolTable');
     lines.push(' 70', '2');
-    
+
     // Continuous
     lines.push('  0', 'LTYPE');
+    emitHandle();
+    sub('AcDbSymbolTableRecord', 'AcDbLinetypeTableRecord');
     lines.push('  2', 'CONTINUOUS');
     lines.push(' 70', '64');
     lines.push('  3', 'Solid line');
     lines.push(' 72', '65');
     lines.push(' 73', '0');
     lines.push(' 40', '0.0');
-    
+
     // Dashed
     lines.push('  0', 'LTYPE');
+    emitHandle();
+    sub('AcDbSymbolTableRecord', 'AcDbLinetypeTableRecord');
     lines.push('  2', 'DASHED');
     lines.push(' 70', '64');
     lines.push('  3', 'Dashed __ __ __ __ __ __ __ __ __ __ __ __ __ _');
@@ -146,7 +200,7 @@ class Drawing {
     lines.push(' 40', '0.75');
     lines.push(' 49', '0.5');
     lines.push(' 49', '-0.25');
-    
+
     lines.push('  0', 'ENDTAB');
     lines.push('  0', 'ENDSEC');
 
@@ -160,16 +214,37 @@ class Drawing {
     lines.push('  2', 'ENTITIES');
 
     for (const ent of this.entities) {
+      const lyr = this.layerName(ent.layer);
+
       if (ent.type === 'CIRCLE') {
         lines.push('  0', 'CIRCLE');
-        lines.push('  8', ent.layer.toUpperCase());
+        emitHandle();
+        sub('AcDbEntity');
+        lines.push('  8', lyr);
+        sub('AcDbCircle');
         lines.push(' 10', ent.x.toFixed(3));
         lines.push(' 20', ent.y.toFixed(3));
         lines.push(' 30', '0.000');
         lines.push(' 40', ent.r.toFixed(3));
+      } else if (ent.type === 'ARC') {
+        lines.push('  0', 'ARC');
+        emitHandle();
+        sub('AcDbEntity');
+        lines.push('  8', lyr);
+        sub('AcDbCircle');
+        lines.push(' 10', ent.x.toFixed(3));
+        lines.push(' 20', ent.y.toFixed(3));
+        lines.push(' 30', '0.000');
+        lines.push(' 40', ent.r.toFixed(3));
+        sub('AcDbArc');
+        lines.push(' 50', ent.start.toFixed(6));
+        lines.push(' 51', ent.end.toFixed(6));
       } else if (ent.type === 'TEXT') {
         lines.push('  0', 'TEXT');
-        lines.push('  8', ent.layer.toUpperCase());
+        emitHandle();
+        sub('AcDbEntity');
+        lines.push('  8', lyr);
+        sub('AcDbText');
         lines.push(' 10', ent.x.toFixed(3));
         lines.push(' 20', ent.y.toFixed(3));
         lines.push(' 30', '0.000');
@@ -180,7 +255,10 @@ class Drawing {
         }
       } else if (ent.type === 'LINE') {
         lines.push('  0', 'LINE');
-        lines.push('  8', ent.layer.toUpperCase());
+        emitHandle();
+        sub('AcDbEntity');
+        lines.push('  8', lyr);
+        sub('AcDbLine');
         lines.push(' 10', ent.x1.toFixed(3));
         lines.push(' 20', ent.y1.toFixed(3));
         lines.push(' 30', '0.000');
@@ -188,22 +266,35 @@ class Drawing {
         lines.push(' 21', ent.y2.toFixed(3));
         lines.push(' 31', '0.000');
       } else if (ent.type === 'POLYLINE') {
-        lines.push('  0', 'POLYLINE');
-        lines.push('  8', ent.layer.toUpperCase());
-        lines.push(' 66', '1');
-        lines.push(' 70', ent.closed ? '1' : '0');
-        lines.push(' 10', '0.000');
-        lines.push(' 20', '0.000');
-        lines.push(' 30', '0.000');
-
-        for (const pt of ent.points) {
-          lines.push('  0', 'VERTEX');
-          lines.push('  8', ent.layer.toUpperCase());
-          lines.push(' 10', pt.x.toFixed(3));
-          lines.push(' 20', pt.y.toFixed(3));
+        if (R12) {
+          lines.push('  0', 'POLYLINE');
+          lines.push('  8', lyr);
+          lines.push(' 66', '1');
+          lines.push(' 70', ent.closed ? '1' : '0');
+          lines.push(' 10', '0.000');
+          lines.push(' 20', '0.000');
           lines.push(' 30', '0.000');
+          for (const pt of ent.points) {
+            lines.push('  0', 'VERTEX');
+            lines.push('  8', lyr);
+            lines.push(' 10', pt.x.toFixed(3));
+            lines.push(' 20', pt.y.toFixed(3));
+            lines.push(' 30', '0.000');
+          }
+          lines.push('  0', 'SEQEND');
+        } else {
+          lines.push('  0', 'LWPOLYLINE');
+          emitHandle();
+          sub('AcDbEntity');
+          lines.push('  8', lyr);
+          sub('AcDbPolyline');
+          lines.push(' 90', String(ent.points.length));
+          lines.push(' 70', ent.closed ? '1' : '0');
+          for (const pt of ent.points) {
+            lines.push(' 10', pt.x.toFixed(3));
+            lines.push(' 20', pt.y.toFixed(3));
+          }
         }
-        lines.push('  0', 'SEQEND');
       }
     }
 
@@ -214,13 +305,71 @@ class Drawing {
   }
 }
 
-// NCS Layer Names
-const LAYER_BOUNDARY = 'C-PROP-LINE';     // Red, continuous
+// NCS Layer Names (annotation / QC layers retained under the hybrid scheme).
+// Parcel boundary linework now lives on the book/page layer `<prefix>_PARCEL`
+// (see bookPagePrefix); the POC→POB tie lives on `<prefix>_POB`.
 const LAYER_TEXT     = 'C-PROP-ANNO';     // Cyan, continuous
 const LAYER_POINTS   = 'C-PROP-NODE';     // Green, continuous
 const LAYER_ANNOT    = 'C-PROP-MISC';     // White, continuous
 const LAYER_ERROR    = 'C-PROP-ERR-LINE'; // Red, dashed (for misclosure gap)
 const LAYER_BUST     = 'C-PROP-BUST';     // Magenta, dashed (Fix #1 — OCR bust candidate)
+
+// AutoCAD R12 (AC1009) caps layer names at 31 chars — uppercase, no spaces.
+// R2000 (AC1015) allows 255 and preserves case.
+const MAX_LAYER_NAME_LEN = { R12: 31, R2000: 255 };
+const LONGEST_LAYER_SUFFIX = '_PARCEL'.length;
+
+/**
+ * Sanitize a single layer-name token: keep [A-Za-z0-9], collapse everything
+ * else to nothing. Returns '' when the input yields no usable characters.
+ */
+export function sanitizeLayerToken(val) {
+  if (val === null || val === undefined) return '';
+  return String(val).trim().replace(/[^A-Za-z0-9]+/g, '');
+}
+
+/** Deterministic 4-char base36 hash (djb2) — disambiguates truncated prefixes. */
+function shortHash(str) {
+  let h = 5381;
+  for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) >>> 0;
+  return h.toString(36).toUpperCase().slice(-4).padStart(4, '0');
+}
+
+/**
+ * Build the per-parcel layer prefix from the deed's recording reference.
+ *   { book: '1234', page: '567' }  → '1234_567'
+ * Falls back to the sanitized parcel / tract id, then to 'PARCEL'. When the
+ * prefix would overflow the target format's layer-name limit it is truncated
+ * and a 4-char hash of the full value is appended so two long, distinct deeds
+ * cannot silently collide onto one layer.
+ *
+ * @param {object} meta  { book, page, parcel / parcelId / parcelName / name }
+ * @param {{version?: string, dxfVersion?: string}} [opts]
+ * @returns {string}
+ */
+export function bookPagePrefix(meta = {}, opts = {}) {
+  const version = normalizeDxfVersion(opts.version ?? opts.dxfVersion ?? meta.dxfVersion);
+  const book = sanitizeLayerToken(meta.book ?? meta.Book ?? meta.deedBook ?? meta.DeedBook);
+  const page = sanitizeLayerToken(meta.page ?? meta.Page ?? meta.deedPage ?? meta.DeedPage);
+
+  let prefix;
+  if (book && page) {
+    prefix = `${book}_${page}`;
+  } else {
+    prefix = sanitizeLayerToken(
+      meta.parcelId ?? meta.ParcelId ?? meta.parcel ?? meta.parcelName ??
+      meta.name ?? meta.label ?? meta.fileName
+    ) || 'PARCEL';
+  }
+
+  const room = MAX_LAYER_NAME_LEN[version] - LONGEST_LAYER_SUFFIX;
+  if (prefix.length > room) {
+    const full = prefix;
+    prefix = `${prefix.slice(0, room - 5)}_${shortHash(full)}`;
+    log.warn({ full, truncated: prefix, version }, 'DXF layer prefix truncated to fit name limit — hash suffix appended');
+  }
+  return version === 'R12' ? prefix.toUpperCase() : prefix;
+}
 
 export function safeText(str) {
   if (typeof str !== 'string') {
@@ -242,15 +391,90 @@ export function getSafeCoord(val) {
 }
 
 /**
+ * Draw the Point-of-Commencement → Point-of-Beginning tie run onto its own
+ * layer (`<book>_<page>_pob`). Renders nothing when the deed begins directly at
+ * the POB (empty / single-point path).
+ *
+ * @param {Drawing}  d
+ * @param {string}   layerName
+ * @param {Array<{northing:number,easting:number}>} path  POC … POB, ≥ 2 points
+ * @param {object[]} commCourses  resolved commencement courses (for labels)
+ * @param {object|null} refPoint  { name, northing, easting }
+ * @param {{textScale:number, nodeRadius:number}} opts
+ * @returns {boolean} true when geometry was drawn
+ */
+export function drawCommencementTie(d, layerName, path, commCourses, refPoint, opts) {
+  if (!Array.isArray(path) || path.length < 2) return false;
+  const { textScale, nodeRadius } = opts;
+  const pts = path.map(p => ({ x: getSafeCoord(p.easting ?? p.x), y: getSafeCoord(p.northing ?? p.y) }));
+
+  d.setActiveLayer(layerName);
+
+  // Dashed tie polyline POC → … → POB
+  d.drawPolyline(pts.map(p => [p.x, p.y]), false);
+
+  // POC marker — open triangle (a "found monument / reference" convention)
+  const poc = pts[0];
+  const triR = Math.max(nodeRadius * 2.2, textScale * 0.5);
+  d.drawPolyline([
+    [poc.x, poc.y + triR],
+    [poc.x - triR * 0.87, poc.y - triR * 0.5],
+    [poc.x + triR * 0.87, poc.y - triR * 0.5],
+    [poc.x, poc.y + triR],
+  ], true);
+  let pocName = (refPoint && refPoint.name) ? String(refPoint.name).replace(/\s+/g, ' ').trim() : 'POINT OF COMMENCEMENT';
+  const MAX_POC_LABEL = 60;
+  if (pocName.length > MAX_POC_LABEL) pocName = pocName.slice(0, MAX_POC_LABEL - 3).trimEnd() + '...';
+  d.drawText(poc.x + triR * 1.4, poc.y + triR * 1.4, textScale * 0.9, 0, safeText(`P.O.C.  ${pocName}`));
+
+  // POB end label
+  const pob = pts[pts.length - 1];
+  d.drawText(pob.x + nodeRadius * 1.6, pob.y - nodeRadius * 3.2, textScale * 0.85, 0,
+    safeText('P.O.B. (start of boundary)'));
+
+  // Per-segment bearing / distance labels
+  const courses = Array.isArray(commCourses) ? commCourses : [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const segLen = Math.hypot(dx, dy) || 1e-9;
+    const perpX = -dy / segLen * textScale * 0.85;
+    const perpY = dx / segLen * textScale * 0.85;
+
+    const c = courses[i] || {};
+    const brg = c.bearing || c.chordBearing || '';
+    const dist = c.distance != null ? `${Number(c.distance).toFixed(2)}'`
+      : (c.chordDistance != null ? `${Number(c.chordDistance).toFixed(2)}'` : `${segLen.toFixed(2)}'`);
+
+    let ang = 90.0 - Math.atan2(dx, dy) * 180.0 / Math.PI;
+    while (ang > 90) ang -= 180;
+    while (ang < -90) ang += 180;
+
+    const lbl = `TIE ${i + 1}  ${brg}  ${dist}`.replace(/\s+/g, ' ').trim();
+    d.drawText((a.x + b.x) / 2 + perpX, (a.y + b.y) / 2 + perpY, textScale * 0.8, ang, safeText(lbl));
+  }
+  return true;
+}
+
+/**
  * Generate a DXF string from traverse results.
  * @param {object[]} stations
  * @param {object[]} adjusted
  * @param {object[]} courses
- * @param {object} meta
- * @param {number|null} bustCourseIndex  Fix #1: 0-based index of the OCR bust candidate course, or null
+ * @param {object} meta   { parcel, county, state, units, areaAcres, perimeter, basisOfBearings, book, page }
+ * @param {number|object|null} opts  Back-compat: a number/null is treated as `bustCourseIndex`.
+ *   Object form: { bustCourseIndex, referencePoint, commencementPath, commencementCourses, dxfVersion }
  * @returns {string} DXF file content
  */
-export function generateDxf(stations, adjusted, courses, meta, bustCourseIndex = null) {
+export function generateDxf(stations, adjusted, courses, meta, opts = null) {
+  const {
+    bustCourseIndex = null,
+    referencePoint = null,
+    commencementPath = [],
+    commencementCourses = [],
+    dxfVersion = (meta && meta.dxfVersion),
+  } = (opts !== null && typeof opts === 'object') ? opts : { bustCourseIndex: opts };
+  const version = normalizeDxfVersion(dxfVersion);
   // Prefer adjusted stations; fall back to raw
   const pts = (adjusted?.length >= 2)
     ? adjusted.map(r => ({ x: getSafeCoord(r.easting), y: getSafeCoord(r.northing) }))
@@ -259,7 +483,7 @@ export function generateDxf(stations, adjusted, courses, meta, bustCourseIndex =
   if (!pts || pts.length < 2)
     throw new Error('Need at least 2 stations to generate DXF.');
 
-  const d = new Drawing();
+  const d = new Drawing({ version });
 
   // Bounding box calculation for dynamic scaling
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -276,13 +500,30 @@ export function generateDxf(stations, adjusted, courses, meta, bustCourseIndex =
   const nodeRadius = textScale * 0.25;
   const offsetDistance = textScale * 0.85;
 
-  // Setup NCS-compliant layers
-  d.addLayer(LAYER_BOUNDARY, Drawing.ACI.RED, 'CONTINUOUS');
+  // Widen the annotation placement box to include the commencement tie so the
+  // north arrow / scale bar / title block never land on top of it.
+  const tieDrawable = Array.isArray(commencementPath) && commencementPath.length >= 2;
+  if (tieDrawable) {
+    for (const p of commencementPath) {
+      const tx = getSafeCoord(p.easting), ty = getSafeCoord(p.northing);
+      if (tx < minX) minX = tx; if (tx > maxX) maxX = tx;
+      if (ty < minY) minY = ty; if (ty > maxY) maxY = ty;
+    }
+  }
+
+  // Book/Page geometry layers (hybrid scheme: NCS layers keep the annotation).
+  const prefix = bookPagePrefix(meta || {}, { version });
+  const parcelLayer = `${prefix}_PARCEL`;
+  const tieLayer = `${prefix}_POB`;
+
+  // Setup NCS-compliant annotation layers + the book/page geometry layer(s)
+  d.addLayer(parcelLayer,   Drawing.ACI.RED,   'CONTINUOUS');
   d.addLayer(LAYER_TEXT,     Drawing.ACI.CYAN, 'CONTINUOUS');
   d.addLayer(LAYER_POINTS,   Drawing.ACI.GREEN, 'CONTINUOUS');
   d.addLayer(LAYER_ANNOT,    Drawing.ACI.WHITE, 'CONTINUOUS');
   d.addLayer(LAYER_ERROR,    Drawing.ACI.RED, 'DASHED');
   d.addLayer(LAYER_BUST,     Drawing.ACI.MAGENTA, 'DASHED');  // Fix #1
+  if (tieDrawable) d.addLayer(tieLayer, Drawing.ACI.YELLOW, 'DASHED');
 
   let lineCount = 0, curveCount = 0;
 
@@ -302,7 +543,7 @@ export function generateDxf(stations, adjusted, courses, meta, bustCourseIndex =
 
     // Fix #1: Determine active boundary layer for this course
     const isBustCourse = bustCourseIndex != null && i === bustCourseIndex;
-    const activeBoundaryLayer = isBustCourse ? LAYER_BUST : LAYER_BOUNDARY;
+    const activeBoundaryLayer = isBustCourse ? LAYER_BUST : parcelLayer;
 
     // Corner pin marker
     const cornerLbl = i === 0 ? 'POB' : `PT-${i + 1}`;
@@ -374,18 +615,22 @@ export function generateDxf(stations, adjusted, courses, meta, bustCourseIndex =
           if (!curveLeft) { [startAng, endAng] = [endAng, startAng]; }
 
           d.setActiveLayer(activeBoundaryLayer);
-          const heavyWidth = textScale * 0.12;
-          const arcPoints = [];
-          const numSteps = Math.max(16, Math.min(100, Math.ceil((r * Math.abs(endAng - startAng) * Math.PI / 180) / (textScale * 0.4))));
-          const startRad = startAng * Math.PI / 180;
-          const endRad = endAng * Math.PI / 180;
-          let diffRad = endRad - startRad;
-          if (diffRad < 0) diffRad += 2 * Math.PI;
-          for (let step = 0; step <= numSteps; step++) {
-            const currentRad = startRad + (diffRad * step / numSteps);
-            arcPoints.push([centX + r * Math.cos(currentRad), centY + r * Math.sin(currentRad)]);
+          if (d.version === 'R2000') {
+            // True ARC entity — radius/delta survive a CAD round-trip.
+            d.drawArc(centX, centY, r, startAng, endAng);
+          } else {
+            const arcPoints = [];
+            const numSteps = Math.max(16, Math.min(100, Math.ceil((r * Math.abs(endAng - startAng) * Math.PI / 180) / (textScale * 0.4))));
+            const startRad = startAng * Math.PI / 180;
+            const endRad = endAng * Math.PI / 180;
+            let diffRad = endRad - startRad;
+            if (diffRad < 0) diffRad += 2 * Math.PI;
+            for (let step = 0; step <= numSteps; step++) {
+              const currentRad = startRad + (diffRad * step / numSteps);
+              arcPoints.push([centX + r * Math.cos(currentRad), centY + r * Math.sin(currentRad)]);
+            }
+            d.drawPolyline(arcPoints, false);
           }
-          d.drawPolyline(arcPoints, false, heavyWidth, heavyWidth);
 
           // Curve label midpoints & aligned chord angle
           const midX = cx + perpX;
@@ -465,6 +710,12 @@ export function generateDxf(stations, adjusted, courses, meta, bustCourseIndex =
   d.setActiveLayer(LAYER_POINTS);
   d.drawCircle(pts[0].x, pts[0].y, nodeRadius * 1.5);
 
+  // Point of Commencement → Point of Beginning tie run on `<prefix>_POB`.
+  // Nothing is drawn when the deed begins directly at the POB.
+  if (tieDrawable) {
+    drawCommencementTie(d, tieLayer, commencementPath, commencementCourses, referencePoint, { textScale, nodeRadius });
+  }
+
   // Annotations North Arrow
   d.setActiveLayer(LAYER_ANNOT);
   const naX = maxX + rangeX * 0.08 + (textScale * 5);
@@ -498,9 +749,11 @@ export function generateDxf(stations, adjusted, courses, meta, bustCourseIndex =
     `PARCEL: ${safeText(meta.parcel || 'SUBJECT PARCEL')}`,
     `COUNTY: ${safeText(meta.county || '-')}`,
     `STATE:  ${safeText(meta.state || '-')}`,
+    `BK/PG:  ${safeText((meta.book || meta.page) ? `${meta.book || '-'} / ${meta.page || '-'}` : (meta.instrumentNumber ? `INST ${meta.instrumentNumber}` : '-'))}`,
     `AREA:   ${(getSafeCoord(meta.areaAcres) || 0).toFixed(4)} AC`,
     `PERIM:  ${(getSafeCoord(meta.perimeter) || 0).toFixed(2)} FT`,
     `BASIS:  ${safeText(meta.basisOfBearings || 'DEED OF RECORD')}`,
+    `LAYERS: ${safeText(parcelLayer)}${tieDrawable ? ` + ${safeText(tieLayer)}` : ''}`,
     `DATE:   ${new Date().toISOString().slice(0, 10)}`,
     'MATH COMPILATION ONLY.',
     'NO FIELD SURVEY PERFORMED.',
@@ -518,15 +771,20 @@ export function generateDxf(stations, adjusted, courses, meta, bustCourseIndex =
 /**
  * Generate a combined DXF string containing multiple spatially-positioned parcels.
  * Each parcel is drawn relative to its own POB coordinates (which are spatially aligned).
- * Parcels are organized into distinct layers prefixed by their names.
+ * Each parcel's boundary lands on its own `<book>_<page>_PARCEL` layer; a shared
+ * prefix (main + its exception, say) is disambiguated with an `_EXC` / `_EASE` /
+ * numeric suffix so no two parcels silently collide onto one layer.
  * @param {object[]} parcels - Array of parcel objects
+ * @param {{dxfVersion?: string}} [opts]
  * @returns {string} Combined DXF file content
  */
-export function generateCombinedDxf(parcels) {
+export function generateCombinedDxf(parcels, opts = {}) {
   if (!parcels || parcels.length === 0)
     throw new Error('No parcels provided to combine.');
 
-  const d = new Drawing();
+  const version = normalizeDxfVersion(opts.dxfVersion ?? opts.version ?? parcels[0]?.dxfVersion);
+  const d = new Drawing({ version });
+  const usedBoundaryLayers = new Set();
 
   // 1. Align coordinates of adjacent lots sharing boundary segments
   const positionedParcels = [];
@@ -576,7 +834,7 @@ export function generateCombinedDxf(parcels) {
                       break outerLoop;
                     }
                   }
-                } catch (e) {
+                } catch {
                   // ignore parsing failure
                 }
               }
@@ -591,14 +849,23 @@ export function generateCombinedDxf(parcels) {
         courses,
         pts: alignedPts
       });
-      
+
       parcel.alignedStations = alignedPts.map((p, pIdx) => ({
         ...stations[pIdx],
         easting: p.x,
         northing: p.y
       }));
+
+      // Shift the POC→POB tie by the same alignment offset.
+      if (Array.isArray(parcel.commencementPath) && parcel.commencementPath.length >= 2) {
+        parcel.alignedCommencementPath = parcel.commencementPath.map(p => ({
+          northing: getSafeCoord(p.northing) + offsetY,
+          easting: getSafeCoord(p.easting) + offsetX,
+        }));
+      }
     } else {
       parcel.alignedStations = stations;
+      parcel.alignedCommencementPath = Array.isArray(parcel.commencementPath) ? parcel.commencementPath : [];
     }
   }
 
@@ -615,6 +882,12 @@ export function generateCombinedDxf(parcels) {
       if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
       if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
       hasValidPt = true;
+    }
+    const tiePath = parcel.alignedCommencementPath || parcel.commencementPath || [];
+    for (const p of tiePath) {
+      const tx = getSafeCoord(p.easting), ty = getSafeCoord(p.northing);
+      if (tx < minX) minX = tx; if (tx > maxX) maxX = tx;
+      if (ty < minY) minY = ty; if (ty > maxY) maxY = ty;
     }
     totalPerimeter += getSafeCoord(parcel.perimeter) || 0;
     totalArea += getSafeCoord(parcel.areaAcres) || 0;
@@ -646,16 +919,27 @@ export function generateCombinedDxf(parcels) {
   ];
 
   parcels.forEach((parcel, parcelIdx) => {
-    // Generate clean safe name for layer naming
+    // Human-readable name (used for the centroid label) + book/page layer prefix.
     const rawName = parcel.parcelId || parcel.ParcelId || parcel.parcelName || parcel.name || parcel.label || parcel.fileName || `PARCEL_${parcelIdx + 1}`;
-    const safeName = rawName.replace(/[^a-zA-Z0-9_\-]/g, '_').toUpperCase();
+    const prefix = bookPagePrefix(parcel, { version });
+    const safeName = prefix;
 
-    // Define unique layer names for this parcel
     const isException = parcel.isException || parcel.role === 'exception' || safeName.includes('EXCEPTION') || safeName.includes('LESS');
     const isEasement = parcel.isEasement || parcel.role === 'easement' || safeName.includes('EASEMENT');
-    
-    const layerPrefix = isException ? 'C-PROP-EXC' : (isEasement ? 'C-PROP-EASE' : 'C-PROP-LINE');
-    const layerBoundary = `${layerPrefix}-${safeName}`;
+
+    // Per the book/page spec every parcel's boundary is `<prefix>_PARCEL`.
+    // Only disambiguate when a distinct parcel resolves to a name already taken
+    // (e.g. a deed's main tract and its own exception share one book/page).
+    let layerBoundary = `${prefix}_PARCEL`;
+    if (usedBoundaryLayers.has(layerBoundary)) {
+      const tag = isException ? 'EXC' : (isEasement ? 'EASE' : '2');
+      layerBoundary = `${prefix}_${tag}`;
+      let n = 2;
+      while (usedBoundaryLayers.has(layerBoundary)) layerBoundary = `${prefix}_${tag}${++n}`;
+    }
+    usedBoundaryLayers.add(layerBoundary);
+
+    const layerTie = `${prefix}_POB`;
     const layerText = `C-PROP-ANNO-${safeName}`;
     const layerPoints = `C-PROP-NODE-${safeName}`;
     const layerError = `C-PROP-ERR-${safeName}`;
@@ -664,7 +948,7 @@ export function generateCombinedDxf(parcels) {
     const isOverallBoundary = safeName.includes('OVERALL_BOUNDARY') || safeName.includes('OUTER_BOUNDARY');
     let boundaryColor = isOverallBoundary ? Drawing.ACI.WHITE : colors[parcelIdx % colors.length];
     let lineType = 'CONTINUOUS';
-    
+
     if (isException) {
       boundaryColor = Drawing.ACI.RED;
       lineType = 'DASHED';
@@ -677,6 +961,10 @@ export function generateCombinedDxf(parcels) {
     d.addLayer(layerText, Drawing.ACI.CYAN, 'CONTINUOUS');
     d.addLayer(layerPoints, Drawing.ACI.GREEN, 'CONTINUOUS');
     d.addLayer(layerError, Drawing.ACI.RED, 'DASHED');
+
+    const tiePath = parcel.alignedCommencementPath || parcel.commencementPath || [];
+    const tieDrawable = Array.isArray(tiePath) && tiePath.length >= 2;
+    if (tieDrawable) d.addLayer(layerTie, Drawing.ACI.YELLOW, 'DASHED');
 
     const stations = parcel.alignedStations || [];
     const pts = stations.map(s => ({ x: getSafeCoord(s.easting), y: getSafeCoord(s.northing) }));
@@ -759,17 +1047,21 @@ export function generateCombinedDxf(parcels) {
             if (!curveLeft) { [startAng, endAng] = [endAng, startAng]; }
 
             d.setActiveLayer(layerBoundary);
-            const arcPoints = [];
-            const numSteps = Math.max(16, Math.min(100, Math.ceil((r * Math.abs(endAng - startAng) * Math.PI / 180) / (textScale * 0.4))));
-            const startRad = startAng * Math.PI / 180;
-            const endRad = endAng * Math.PI / 180;
-            let diffRad = endRad - startRad;
-            if (diffRad < 0) diffRad += 2 * Math.PI;
-            for (let step = 0; step <= numSteps; step++) {
-              const currentRad = startRad + (diffRad * step / numSteps);
-              arcPoints.push([centX + r * Math.cos(currentRad), centY + r * Math.sin(currentRad)]);
+            if (d.version === 'R2000') {
+              d.drawArc(centX, centY, r, startAng, endAng);
+            } else {
+              const arcPoints = [];
+              const numSteps = Math.max(16, Math.min(100, Math.ceil((r * Math.abs(endAng - startAng) * Math.PI / 180) / (textScale * 0.4))));
+              const startRad = startAng * Math.PI / 180;
+              const endRad = endAng * Math.PI / 180;
+              let diffRad = endRad - startRad;
+              if (diffRad < 0) diffRad += 2 * Math.PI;
+              for (let step = 0; step <= numSteps; step++) {
+                const currentRad = startRad + (diffRad * step / numSteps);
+                arcPoints.push([centX + r * Math.cos(currentRad), centY + r * Math.sin(currentRad)]);
+              }
+              d.drawPolyline(arcPoints, false);
             }
-            d.drawPolyline(arcPoints, false, heavyWidth, heavyWidth);
 
             const midX = cx + perpX;
             const midY = cy + perpY;
@@ -832,6 +1124,15 @@ export function generateCombinedDxf(parcels) {
     d.setActiveLayer(layerPoints);
     d.drawCircle(pts[0].x, pts[0].y, nodeRadius * 1.5);
 
+    // POC → POB tie run on this parcel's `<prefix>_POB` layer (if any).
+    if (tieDrawable) {
+      drawCommencementTie(
+        d, layerTie, tiePath, parcel.commencementCourses,
+        parcel.referencePoint || (parcel.referencePointName ? { name: parcel.referencePointName } : null),
+        { textScale, nodeRadius }
+      );
+    }
+
     // Centroid Lot Labeling (draw the text label at centroid if pts.length >= 3)
     if (pts.length >= 3) {
       let sumX = 0, sumY = 0;
@@ -879,6 +1180,7 @@ export function generateCombinedDxf(parcels) {
     'SPATIALLY ALIGNED BLUEPRINT',
     `TOTAL PARCELS: ${parcels.length}`,
     `TOTAL AREA:    ${(getSafeCoord(totalArea) || 0).toFixed(4)} AC`,
+    `TOTAL PERIM:   ${(getSafeCoord(totalPerimeter) || 0).toFixed(2)} FT`,
     `REF MONUMENT:  ${safeText(parcels[0].referencePointName || 'SHARED LOCAL REF')}`,
     `DATE:          ${new Date().toISOString().slice(0, 10)}`,
     'MATH COMPILATION ONLY.',

@@ -59,11 +59,15 @@ RULES:
 15. DUAL DESCRIPTION — If the deed contains TWO complete traverse descriptions of the SAME property (signals: "THIS IS THE SAME PROPERTY AS DESCRIBED IN...", "BEING THE SAME LANDS AS DESCRIBED IN...", or a second "POINT OF BEGINNING" traverse after the first), extract ONLY the SECOND (more recent/precise) description. Ignore the first. The second usually follows a surveyor's job number or "JOB NO." reference.
 16. MULTI-PARCEL / MULTI-TRACT DEED — If the deed contains multiple distinct parcels, tracts, or easements (e.g., "PARCEL 1:", "PARCEL 2:", "TRACT A:", "TRACT B:", "EASEMENT 1:"), extract ALL of them into separate elements in the "Tracts" array. For each tract, specify its Name, POB, ReferencePointName, CommencementSegments, IsOpenEnded, and Segments. Even if there is only a single tract/parcel, wrap it as the sole element in the "Tracts" array.
 17. LOT/BLOCK DESCRIPTIONS: If the legal description is ONLY a lot-block-subdivision reference (e.g. "Lot 5, Block 3, Sunny Acres Subdivision") with no THENCE courses and no metes-and-bounds geometry, output an empty "Segments" array. Do NOT fabricate courses.
+18. RECORDING REFERENCE — Extract the recording reference for the SUBJECT deed if the text states one: the deed/official-record book and page (e.g. "recorded in O.R. Book 1234, Page 567", "Deed Book 4021, Page 88") into "Book" and "Page", and/or the instrument/document number (e.g. "Instrument No. 2019-004512") into "InstrumentNumber". Values may be alphanumeric. Set each to null if not stated. Do NOT use the book/page of an ADJACENT or REFERENCED parcel — only the parcel being described.
 
 
 OUTPUT FORMAT:
 {
   "Units": "Feet",
+  "Book": "1234",
+  "Page": "567",
+  "InstrumentNumber": null,
   "Tracts": [
     {
       "Name": "Parcel 1 (or Tract 1, etc.)",
@@ -252,6 +256,13 @@ export function parseExtractionJson(raw, deedText) {
 
 
   const units = root.Units || root.units || 'Feet';
+
+  // Recording reference (deed book / page / instrument no.) — used to name the
+  // DXF `<book>_<page>_parcel` and `<book>_<page>_pob` layers. Nullable.
+  const deedBook = root.Book ?? root.book ?? root.DeedBook ?? root.deedBook ?? root.Liber ?? root.liber ?? null;
+  const deedPage = root.Page ?? root.page ?? root.DeedPage ?? root.deedPage ?? root.Folio ?? root.folio ?? null;
+  const instrumentNumber = root.InstrumentNumber ?? root.instrumentNumber ?? root.InstrumentNo ?? root.instrumentNo ?? root.ReceptionNumber ?? root.receptionNumber ?? null;
+
   const mapSegment = (s) => {
     const type = (s.Type || s.type || 'Line');
     const rawBearing = s.Bearing ?? s.bearing ?? null;
@@ -441,7 +452,11 @@ export function parseExtractionJson(raw, deedText) {
       const tRefName = t.ReferencePointName || t.referencePointName || null;
       const tCommSegments = t.CommencementSegments || t.commencementSegments || [];
       const tOpenEnded = t.IsOpenEnded ?? t.isOpenEnded ?? false;
-      return processSingleTractData(tName, tSegments, tPobRaw, tRefName, tCommSegments, tOpenEnded);
+      const tract = processSingleTractData(tName, tSegments, tPobRaw, tRefName, tCommSegments, tOpenEnded);
+      tract.book = (t.Book ?? t.book ?? deedBook) ?? null;
+      tract.page = (t.Page ?? t.page ?? deedPage) ?? null;
+      tract.instrumentNumber = (t.InstrumentNumber ?? t.instrumentNumber ?? instrumentNumber) ?? null;
+      return tract;
     });
   } else {
     const tName = root.Name || root.name || "Tract 1";
@@ -450,7 +465,11 @@ export function parseExtractionJson(raw, deedText) {
     const tRefName = root.ReferencePointName || root.referencePointName || null;
     const tCommSegments = root.CommencementSegments || root.commencementSegments || [];
     const tOpenEnded = root.IsOpenEnded ?? root.isOpenEnded ?? false;
-    tracts = [processSingleTractData(tName, tSegments, tPobRaw, tRefName, tCommSegments, tOpenEnded)];
+    const tract = processSingleTractData(tName, tSegments, tPobRaw, tRefName, tCommSegments, tOpenEnded);
+    tract.book = deedBook;
+    tract.page = deedPage;
+    tract.instrumentNumber = instrumentNumber;
+    tracts = [tract];
   }
 
   const firstTract = tracts[0];
@@ -461,7 +480,10 @@ export function parseExtractionJson(raw, deedText) {
     pob: firstTract.pob,
     referencePointName: firstTract.referencePointName,
     commencementSegments: firstTract.commencementSegments,
-    isOpenEnded: firstTract.isOpenEnded
+    isOpenEnded: firstTract.isOpenEnded,
+    book: firstTract.book ?? null,
+    page: firstTract.page ?? null,
+    instrumentNumber: firstTract.instrumentNumber ?? null,
   };
 }
 
@@ -1019,6 +1041,11 @@ export async function solveDeedText(deedText, model, options = {}) {
     const correctionTable = buildCorrectionTable(originalCourses, repairedCourses, steps);
     const legalDescription = writeLegalDescription(originalCourses, repairedCourses, result, tractPob, units, steps, actualOpenEnded);
 
+    // Label the Point of Reference with the deed's own wording when we have it.
+    if (result?.referencePoint && tract.referencePointName) {
+      result.referencePoint.name = tract.referencePointName;
+    }
+
     const hypotheses = steps.map(s => s.hypothesis).filter(Boolean);
     const primaryHypothesis = hypotheses[0] || 'NONE';
 
@@ -1042,6 +1069,9 @@ export async function solveDeedText(deedText, model, options = {}) {
       referencePointName: tract.referencePointName || null,
       commencementSegments: tract.commencementSegments || [],
       isOpenEnded: actualOpenEnded,
+      book: tract.book ?? null,
+      page: tract.page ?? null,
+      instrumentNumber: tract.instrumentNumber ?? null,
       repairedCourses,
       correctionTable,
       steps,
@@ -1053,6 +1083,9 @@ export async function solveDeedText(deedText, model, options = {}) {
         perimeter: result.perimeter,
         areaAcres: result.areaAcres,
         areaSqFt: result.areaSqFt,
+        referencePoint: result.referencePoint ?? null,
+        commencementPath: result.commencementPath ?? [],
+        commencementCourses: result.commencementCourses ?? [],
       } : null,
       trustScore,
       trustLevel,
@@ -1127,6 +1160,10 @@ export function solveFromCourses(courses, options = {}) {
   const correctionTable = buildCorrectionTable(originalCourses, repairedCourses, steps);
   const legalDescription = writeLegalDescription(originalCourses, repairedCourses, result, pob, units, steps, isOpenEnded);
 
+  if (result?.referencePoint && options.referencePointName) {
+    result.referencePoint.name = options.referencePointName;
+  }
+
   let trustScore = 100;
   if (!passed) trustScore -= 40;
   const inventedBearings = correctionTable.filter(c => c.status === 'SOLVED-BY-INVERSE').length;
@@ -1152,11 +1189,48 @@ export function solveFromCourses(courses, options = {}) {
       perimeter: result.perimeter,
       areaAcres: result.areaAcres,
       areaSqFt: result.areaSqFt,
+      referencePoint: result.referencePoint ?? null,
+      commencementPath: result.commencementPath ?? [],
+      commencementCourses: result.commencementCourses ?? [],
     } : null,
     trustScore, trustLevel,
     legalDescription,
     commencementSegments,
+    book: options.book ?? null,
+    page: options.page ?? null,
+    instrumentNumber: options.instrumentNumber ?? null,
   };
+}
+
+/**
+ * Extract the SUBJECT deed's recording reference (book|liber / page|folio /
+ * instrument-doc-reception number) from raw legal text. Drives the DXF
+ * `<book>_<page>_parcel` / `_pob` layer names. Plat / map / condominium books
+ * are deliberately ignored — they cite a referenced plat, not the conveyance.
+ *
+ * @param {string} text
+ * @returns {{book: string|null, page: string|null, instrumentNumber: string|null}}
+ */
+export function extractRecordingReference(text) {
+  const out = { book: null, page: null, instrumentNumber: null };
+  if (!text || typeof text !== 'string') return out;
+
+  const bpMatch =
+    // "O.R. Book 1234, Page 567" / "Deed Book 4021 Page 88" / "Official Records Volume 12 Page 3"
+    text.match(/(?:O\.?\s*R\.?|OFFICIAL\s+RECORDS?|DEED)\s*(?:BOOK|VOL(?:UME)?)\s*([A-Za-z0-9-]+)\s*,?\s*(?:AT\s+)?PAGES?\s*([A-Za-z0-9-]+)/i)
+    // "Liber 4567, Folio 89" / "Liber 4567 Page 89" (NY, MD, MI, etc.)
+    || text.match(/\bLIBER\s*([A-Za-z0-9-]+)\s*,?\s*(?:AT\s+)?(?:FOLIO|PAGE)S?\s*([A-Za-z0-9-]+)/i)
+    // bare "Book 1234, Page 567" — but never a plat / map / condominium book
+    || (!/\b(?:PLAT|MAP|CONDOMINIUM)\s+BOOK/i.test(text)
+        && text.match(/\bBOOK\s+([0-9]{1,6})\s*,?\s*(?:AT\s+)?PAGES?\s+([0-9]{1,6})\b/i));
+  if (bpMatch) { out.book = bpMatch[1]; out.page = bpMatch[2]; }
+
+  const instrMatch =
+    text.match(/\b(?:INSTRUMENT|DOCUMENT|RECEPTION|RECORDING|CLERK'?S?\s+FILE|FILE)\s*(?:NO\.?|NUMBER|#|:)\s*([A-Za-z0-9-]{4,})/i)
+    || text.match(/\b(?:INST|DOC|REC|CFN)\.?\s*(?:NO\.?|#|:)?\s*([0-9][A-Za-z0-9-]{5,})/i);
+  if (instrMatch) out.instrumentNumber = instrMatch[1];
+
+  return out;
 }
 
 /**
@@ -1237,6 +1311,12 @@ export function solveFromText(deedText, options = {}) {
   if (pobMatch) {
     pobNorthing = parseFloat(pobMatch[1].replace(/,/g, ''));
     pobEasting  = parseFloat(pobMatch[2].replace(/,/g, ''));
+  }
+
+  // Recording reference for the SUBJECT deed — names the DXF layers.
+  const { book: recBook, page: recPage, instrumentNumber: recInstr } = extractRecordingReference(text);
+  if (!recBook && !recPage && !recInstr) {
+    log.info('solveFromText: no recording reference (book/page/instrument) found in deed text');
   }
 
   // Normalize verbose bearing format to abbreviated: "North 45°22'10\" East" → "N45°22'10\"E"
@@ -1641,7 +1721,10 @@ export function solveFromText(deedText, options = {}) {
     pobEasting,
     units: options.units || 'Feet',
     isOpenEnded: options.isOpenEnded || false,
-    commencementSegments
+    commencementSegments,
+    book: recBook,
+    page: recPage,
+    instrumentNumber: recInstr,
   });
 }
 

@@ -7,6 +7,7 @@ import ExportModal from './ExportModal';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { API } from '../config';
 import { previewDeedText, deedPreviewSummary } from '../utils/deedParser.js';
+import { deriveActiveCommencement } from '../utils/commencement.js';
 
 const BLANK_COURSE = { type: 'Line', bearing: '', distance: '', curveDirection: 'Right', delta: '', radius: '', arcLength: '', chordBearing: '', chordDistance: '' };
 
@@ -397,6 +398,21 @@ export default function TraverseTab() {
   // ── Feature 5: Export Modal ───────────────────────────────────────────────
   const [showExport, setShowExport] = useState(false);
 
+  // Recording reference — feeds the DXF `<book>_<page>_parcel` / `_pob` layers.
+  const [deedBook, setDeedBook] = useLocalStorage('boundaryiq_traverse_book', '');
+  const [deedPage, setDeedPage] = useLocalStorage('boundaryiq_traverse_page', '');
+  const [dxfVersion, setDxfVersion] = useLocalStorage('boundaryiq_dxf_version', 'R12');
+
+  // Commencement run captured from the last parsed deed — kept so a manual
+  // /traverse/compute re-run can re-send it (the regex path returns no tracts).
+  const [manualCommencement, setManualCommencement] = useState({ segments: [], referencePointName: null });
+
+  // POC → POB tie geometry for the active tract, surfaced by the solver.
+  const activeCommencement = useMemo(
+    () => deriveActiveCommencement(result, activeTractIndex, manualCommencement),
+    [result, activeTractIndex, manualCommencement],
+  );
+
   // ── Live deed preview (Feature 2) ─────────────────────────────────────────
   const deedPreview = useMemo(() => previewDeedText(fixDeedText), [fixDeedText]);
   const deedPreviewStr = useMemo(() => deedPreviewSummary(deedPreview), [deedPreview]);
@@ -437,6 +453,8 @@ export default function TraverseTab() {
         units,
         isOpenEnded,
         adjustmentMethod: targetMethod,
+        commencementSegments: activeCommencement.commencementSegments,
+        referencePointName: activeCommencement.referencePointName,
         courses: targetCourses.map(c => {
           const isLineOrSquiggle = c.type === 'Line' || c.type === 'Squiggle';
           return {
@@ -481,6 +499,9 @@ export default function TraverseTab() {
           closure: data.closure || null,
           perimeter: data.perimeter || 0,
           areaAcres: data.areaAcres || 0,
+          referencePoint: data.referencePoint ?? null,
+          commencementPath: data.commencementPath ?? [],
+          commencementCourses: data.commencementCourses ?? [],
         });
       } else {
         setResult(data);
@@ -580,6 +601,7 @@ export default function TraverseTab() {
         return {
           fileName: tract.name || `Tract_${idx + 1}`,
           parcelName: tract.name || `Tract_${idx + 1}`,
+          parcelId: tract.name || `Tract_${idx + 1}`,
           stations,
           adjusted,
           courses,
@@ -587,6 +609,13 @@ export default function TraverseTab() {
           state: result.extraction?.state || null,
           areaAcres: tr.areaAcres || 0,
           perimeter: tr.perimeter || 0,
+          book: tract.book ?? (idx === 0 ? deedBook || null : null),
+          page: tract.page ?? (idx === 0 ? deedPage || null : null),
+          instrumentNumber: tract.instrumentNumber ?? null,
+          referencePoint: tr.referencePoint ?? null,
+          referencePointName: tract.referencePointName ?? null,
+          commencementPath: Array.isArray(tr.commencementPath) ? tr.commencementPath : [],
+          commencementCourses: Array.isArray(tr.commencementCourses) ? tr.commencementCourses : [],
           pobNorthing: tract.pob?.northing ?? null,
           pobEasting: tract.pob?.easting ?? null
         };
@@ -595,7 +624,7 @@ export default function TraverseTab() {
       const res = await fetch(`${API.base}/api/dxf/combine`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...API.authHeaders?.() },
-        body: JSON.stringify({ parcels }),
+        body: JSON.stringify({ parcels, dxfVersion }),
       });
 
       if (!res.ok) {
@@ -617,7 +646,20 @@ export default function TraverseTab() {
 
   const applyFixedCourses = () => {
     if (!fixDeedResult) return;
-    
+
+    // Adopt the deed's recording reference when the parser found one.
+    const parsedBook = fixDeedResult.book ?? fixDeedResult.tracts?.[0]?.book ?? null;
+    const parsedPage = fixDeedResult.page ?? fixDeedResult.tracts?.[0]?.page ?? null;
+    if (parsedBook != null && String(parsedBook).trim()) setDeedBook(String(parsedBook).trim());
+    if (parsedPage != null && String(parsedPage).trim()) setDeedPage(String(parsedPage).trim());
+
+    // Keep the commencement run so a later manual recompute can re-send it.
+    const firstApplied = fixDeedResult.tracts?.[0] || fixDeedResult;
+    setManualCommencement({
+      segments: Array.isArray(firstApplied.commencementSegments) ? firstApplied.commencementSegments : [],
+      referencePointName: firstApplied.referencePointName ?? null,
+    });
+
     if (fixDeedResult.tracts && fixDeedResult.tracts.length > 0) {
       setResult(fixDeedResult);
       setActiveTractIndex(0);
@@ -769,6 +811,37 @@ export default function TraverseTab() {
                 <input type="number" value={pob.easting} onChange={e => setPob(p => ({ ...p, easting: e.target.value }))} />
               </div>
             </div>
+            <div className="grid-2">
+              <div className="form-group">
+                <label className="form-label">Deed Book</label>
+                <input type="text" placeholder="e.g. 1234" value={deedBook} onChange={e => setDeedBook(e.target.value)} />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Deed Page</label>
+                <input type="text" placeholder="e.g. 567" value={deedPage} onChange={e => setDeedPage(e.target.value)} />
+              </div>
+            </div>
+            <div className="grid-2">
+              <div className="form-group">
+                <label className="form-label">DXF Format</label>
+                <select value={dxfVersion} onChange={e => setDxfVersion(e.target.value)}>
+                  <option value="R12">AutoCAD R12 (most compatible)</option>
+                  <option value="R2000">AutoCAD 2000 (true arcs, long layer names)</option>
+                </select>
+              </div>
+            </div>
+            {(() => {
+              const px = (deedBook && deedPage) ? `${deedBook}_${deedPage}` : '<parcel>';
+              const fmt = s => dxfVersion === 'R12' ? s.replace(/[^A-Za-z0-9_]/g, '_').toUpperCase() : s.replace(/[^A-Za-z0-9_]/g, '_');
+              return (
+                <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', margin: '0.15rem 0 0' }}>
+                  DXF layers: <code>{fmt(px)}_PARCEL</code>
+                  {activeCommencement.commencementPath.length >= 2
+                    ? <> + <code>{fmt(px)}_POB</code></>
+                    : ' · POB is the point of commencement — no tie line'}
+                </p>
+              );
+            })()}
           </div>
 
           {/* ── Fix Deed Text (Feature 2: enhanced with live preview) ─────── */}
@@ -1157,10 +1230,14 @@ export default function TraverseTab() {
             <div className="card-header">
               <div className="card-title">📐 Courses <span className="text-muted" style={{ fontWeight: 400, fontSize: '0.8rem' }}>({courses.length})</span></div>
               <div className="flex-row">
-                <button className="btn btn-ghost btn-sm" onClick={() => setCourses(EXAMPLE_COURSES.map(c => ({ ...BLANK_COURSE, ...c })))}>Load Example</button>
+                <button className="btn btn-ghost btn-sm" onClick={() => {
+                  setCourses(EXAMPLE_COURSES.map(c => ({ ...BLANK_COURSE, ...c })));
+                  setManualCommencement({ segments: [], referencePointName: null });
+                }}>Load Example</button>
                 <button className="btn btn-ghost btn-sm" onClick={() => {
                   if (window.confirm('Clear all courses?')) setCourses([]);
                   setResult(null);
+                  setManualCommencement({ segments: [], referencePointName: null });
                 }}>Clear All</button>
                 <button className="btn btn-ghost btn-sm" onClick={() => {
                   navigator.clipboard.writeText(JSON.stringify(courses, null, 2));
@@ -1318,11 +1395,14 @@ export default function TraverseTab() {
             </div>
             <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <TraverseMap
-                key={`${activeTractIndex}_${result?.stations?.length || 0}_${result?.closure?.linearError || 0}_${showAdjusted}_${courses.length}`}
+                key={`${activeTractIndex}_${result?.stations?.length || 0}_${result?.closure?.linearError || 0}_${showAdjusted}_${courses.length}_${activeCommencement.commencementPath.length}`}
                 stations={result?.stations}
                 adjusted={showAdjusted ? result?.adjustedStations : []}
                 courses={courses}
                 pob={{ northing: parseFloat(pob.northing) || 5000, easting: parseFloat(pob.easting) || 5000 }}
+                referencePoint={activeCommencement.referencePoint}
+                commencementPath={activeCommencement.commencementPath}
+                commencementCourses={activeCommencement.commencementCourses}
                 hoveredCourseIndex={hoveredCourseIndex}
                 setHoveredCourseIndex={setHoveredCourseIndex}
                 selectedCourseIndex={selectedCourseIndex}
@@ -1510,6 +1590,9 @@ export default function TraverseTab() {
                   <DxfPreview
                     stations={showAdjusted && result.adjustedStations?.length >= 2 ? result.adjustedStations : result.stations}
                     courses={courses}
+                    referencePoint={activeCommencement.referencePoint}
+                    commencementPath={activeCommencement.commencementPath}
+                    commencementCourses={activeCommencement.commencementCourses}
                     hasSelfIntersection={result.hasSelfIntersection ?? false}
                     width={560}
                     height={380}
@@ -1612,6 +1695,12 @@ export default function TraverseTab() {
           initialLegalDescription={''}
           closure={result.closure}
           isOpenEnded={isOpenEnded}
+          referencePoint={activeCommencement.referencePoint}
+          commencementPath={activeCommencement.commencementPath}
+          commencementCourses={activeCommencement.commencementCourses}
+          initialDeedBook={deedBook}
+          initialDeedPage={deedPage}
+          dxfVersion={dxfVersion}
           onClose={() => setShowPrint(false)}
         />
       )}
@@ -1628,6 +1717,11 @@ export default function TraverseTab() {
             areaAcres: result.areaAcres,
             perimeter: result.perimeter,
             precisionRatio: result.closure?.precisionRatio,
+            book: deedBook || null,
+            page: deedPage || null,
+            referencePoint: activeCommencement.referencePoint,
+            commencementPath: activeCommencement.commencementPath,
+            commencementCourses: activeCommencement.commencementCourses,
           }}
           geoRef={georef.pobLat && georef.pobLng ? {
             ...georef,

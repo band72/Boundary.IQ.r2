@@ -17,6 +17,8 @@ router.post('/compute', (req, res) => {
       units: body.units ?? body.Units ?? 'Feet',
       isOpenEnded: body.isOpenEnded ?? body.IsOpenEnded ?? false,
       adjustmentMethod: body.adjustmentMethod ?? body.AdjustmentMethod ?? null,
+      commencementSegments: normalizeCourses(body.commencementSegments ?? body.CommencementSegments ?? []),
+      referencePointName: body.referencePointName ?? body.ReferencePointName ?? null,
     };
     const result = traverseSvc.compute(request);
     res.json(result);

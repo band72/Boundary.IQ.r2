@@ -1,6 +1,6 @@
 // ─── DXF Route ──────────────────────────────────────────────────────────────
 import { Router } from 'express';
-import { generateDxf, generateCombinedDxf, saveToSourceDir } from '../services/dxfExport.js';
+import { generateDxf, generateCombinedDxf, saveToSourceDir, bookPagePrefix } from '../services/dxfExport.js';
 import { requireAuth } from '../middleware/auth.js';
 const router = Router();
 router.use(requireAuth);
@@ -40,7 +40,19 @@ router.post('/generate', (req, res) => {
       areaAcres: body.areaAcres ?? body.AreaAcres ?? 0,
       perimeter: body.perimeter ?? body.Perimeter ?? 0,
       basisOfBearings: body.basisOfBearings ?? body.BasisOfBearings ?? null,
+      book: body.book ?? body.Book ?? body.deedBook ?? body.DeedBook ?? null,
+      page: body.page ?? body.Page ?? body.deedPage ?? body.DeedPage ?? null,
+      instrumentNumber: body.instrumentNumber ?? body.InstrumentNumber ?? null,
     };
+
+    const dxfVersion = body.dxfVersion ?? body.DxfVersion ?? body.dxf_version ?? null;
+
+    // POC → POB tie geometry (surfaced by traverse.compute / deedTextSolver).
+    const referencePoint = body.referencePoint ?? body.ReferencePoint ?? null;
+    const commencementPath = Array.isArray(body.commencementPath ?? body.CommencementPath)
+      ? (body.commencementPath ?? body.CommencementPath) : [];
+    const commencementCourses = Array.isArray(body.commencementCourses ?? body.CommencementCourses)
+      ? (body.commencementCourses ?? body.CommencementCourses) : [];
 
     // ── QC Gate ────────────────────────────────────────────────────────────────
     // Block DXF output when boundary fails QC, unless override header is set.
@@ -68,7 +80,13 @@ router.post('/generate', (req, res) => {
 
     // Fix #1: Pass bustCourseIndex so the DXF generator can highlight the suspect course
     const bustCourseIndex = body.bustCourseIndex ?? body.BustCourseIndex ?? null;
-    const dxfString = generateDxf(stations, adjusted, courses, meta, bustCourseIndex != null ? parseInt(bustCourseIndex) : null);
+    const dxfString = generateDxf(stations, adjusted, courses, meta, {
+      bustCourseIndex: bustCourseIndex != null ? parseInt(bustCourseIndex) : null,
+      referencePoint,
+      commencementPath,
+      commencementCourses,
+      dxfVersion,
+    });
 
     // ── Output Mirror Saving ──
     if (body.sourcePath) {
@@ -88,7 +106,11 @@ router.post('/generate', (req, res) => {
     }
 
     let safeFileName = 'boundary_sketch.dxf';
-    if (meta.parcel) safeFileName = meta.parcel.replace(/ /g, '_').replace(/\//g, '-') + '.dxf';
+    if (meta.book && meta.page) {
+      safeFileName = `${bookPagePrefix(meta, { version: dxfVersion })}.dxf`;
+    } else if (meta.parcel) {
+      safeFileName = meta.parcel.replace(/ /g, '_').replace(/\//g, '-') + '.dxf';
+    }
 
     res.setHeader('Content-Type', 'application/dxf');
     res.setHeader('Content-Disposition', `attachment; filename="${safeFileName}"`);
@@ -126,6 +148,7 @@ router.post('/combine', (req, res) => {
       }));
 
       const meta = {
+        parcelId: parcel.parcelId ?? parcel.ParcelId ?? null,
         parcelName: parcel.parcelName ?? parcel.fileName ?? `Parcel_${idx + 1}`,
         fileName: parcel.fileName ?? `Parcel_${idx + 1}`,
         county: parcel.county ?? null,
@@ -134,7 +157,13 @@ router.post('/combine', (req, res) => {
         areaAcres: parcel.areaAcres ?? 0,
         perimeter: parcel.perimeter ?? 0,
         basisOfBearings: parcel.basisOfBearings ?? null,
+        book: parcel.book ?? parcel.Book ?? parcel.deedBook ?? null,
+        page: parcel.page ?? parcel.Page ?? parcel.deedPage ?? null,
+        instrumentNumber: parcel.instrumentNumber ?? parcel.InstrumentNumber ?? null,
       };
+
+      const commencementPath = Array.isArray(parcel.commencementPath) ? parcel.commencementPath : [];
+      const commencementCourses = Array.isArray(parcel.commencementCourses) ? parcel.commencementCourses : [];
 
       return {
         stations,
@@ -144,12 +173,17 @@ router.post('/combine', (req, res) => {
         referencePointName: parcel.referencePointName ?? null,
         referencePointNorthing: parcel.referencePointNorthing != null ? parseFloat(parcel.referencePointNorthing) : null,
         referencePointEasting: parcel.referencePointEasting != null ? parseFloat(parcel.referencePointEasting) : null,
+        referencePoint: parcel.referencePoint ?? null,
+        commencementPath,
+        commencementCourses,
         pobNorthing: parcel.pobNorthing != null ? parseFloat(parcel.pobNorthing) : null,
         pobEasting: parcel.pobEasting != null ? parseFloat(parcel.pobEasting) : null,
       };
     });
 
-    const dxfString = generateCombinedDxf(processedParcels);
+    const dxfString = generateCombinedDxf(processedParcels, {
+      dxfVersion: req.body.dxfVersion ?? req.body.DxfVersion ?? null,
+    });
 
     res.setHeader('Content-Type', 'application/dxf');
     res.setHeader('Content-Disposition', 'attachment; filename="combined_parcels.dxf"');

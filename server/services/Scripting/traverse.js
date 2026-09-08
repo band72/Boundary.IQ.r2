@@ -210,6 +210,13 @@ export function compute(req) {
   let prevAzimuthDeg = tempAz; // Track incoming azimuth for curve chord synthesis (Fix #7)
   const computedCenters = [];
 
+  // Point-of-Reference / Point-of-Commencement tie geometry, surfaced for the
+  // Deed Reader previews and the DXF `<book>_<page>_pob` layer. Stays null / []
+  // when the deed begins directly at the POB (POB *is* the point of commencement).
+  let referencePoint = null;
+  let commencementPath = [];
+  let commencementCourses = [];
+
   // Initialize prevAzimuthDeg and computedCenters from commencement segments if available
   if (req.commencementSegments && req.commencementSegments.length > 0) {
     let tempAz = null;
@@ -289,6 +296,27 @@ export function compute(req) {
     }
     if (tempAz !== null) {
       prevAzimuthDeg = tempAz;
+    }
+
+    // Build the tie polyline POR → … → POB in the parcel coordinate frame.
+    // The shift above guarantees the last vertex lands exactly on the POB.
+    const tiePts = commCoords.map(c => ({
+      northing: c.startN + shiftN,
+      easting: c.startE + shiftE,
+    }));
+    tiePts.push({ northing: pobN, easting: pobE });
+
+    const por = tiePts[0];
+    const tieLen = Math.hypot(pobN - por.northing, pobE - por.easting);
+    // Reject a degenerate run (all vertices collapsed onto the POB — nothing to draw).
+    if (tiePts.length >= 2 && tieLen > 0.1) {
+      commencementPath = tiePts;
+      commencementCourses = req.commencementSegments.map(c => ({ ...c }));
+      referencePoint = {
+        name: req.referencePointName || 'POINT OF COMMENCEMENT',
+        northing: por.northing,
+        easting: por.easting,
+      };
     }
   }
 
@@ -375,7 +403,11 @@ export function compute(req) {
   const areaSqFt = shoelaceArea(adjusted);
   const areaAcres = areaSqFt / 43560.0;
 
-  return { stations, closure, perimeter, areaSqFt, areaAcres, adjustedStations: adjusted, courses, hasSelfIntersection };
+  return {
+    stations, closure, perimeter, areaSqFt, areaAcres,
+    adjustedStations: adjusted, courses, hasSelfIntersection,
+    referencePoint, commencementPath, commencementCourses,
+  };
 }
 
 // ── Curve computation ─────────────────────────────────────────────────────────

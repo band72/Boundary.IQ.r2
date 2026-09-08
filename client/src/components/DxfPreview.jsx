@@ -8,19 +8,22 @@
 //   - Highlights self-intersecting segments in red
 //   - Shows closure gap as dashed red line
 //   - Draws arc approximations for curves (polyline segments)
+//   - Draws the Point of Commencement → Point of Beginning tie run (dashed amber)
 //   - QC badge overlay (pass/fail + self-intersect status)
 // ──────────────────────────────────────────────────────────────────────────────
 
 import { useMemo } from 'react';
 
 const PAD = 40; // viewport padding px
+const TIE_COLOR = '#f5a623'; // amber — matches the DXF `<book>_<page>_pob` layer
 
 /** Map survey coordinates (northing, easting) to SVG coordinates.
  *  Note: SVG Y increases downward, survey N increases upward, so we flip Y.
+ *  `extra` points widen the fit box without being drawn as boundary.
  */
-function buildTransform(stations, width, height) {
-  const xs = stations.map(s => s.easting);
-  const ys = stations.map(s => s.northing);
+function buildTransform(points, width, height) {
+  const xs = points.map(p => p.easting);
+  const ys = points.map(p => p.northing);
   const minX = Math.min(...xs), maxX = Math.max(...xs);
   const minY = Math.min(...ys), maxY = Math.max(...ys);
   const rangeX = maxX - minX || 1;
@@ -66,17 +69,47 @@ function courseLabel(course) {
   return '';
 }
 
-export default function DxfPreview({ stations, courses, hasSelfIntersection, width = 600, height = 420, className = '' }) {
+/** Label for a commencement (tie) course — falls back to plotted length */
+function tieLabel(course, plottedLenFt) {
+  const b = course?.bearing || course?.chordBearing || '';
+  const d = course?.distance != null
+    ? `${parseFloat(course.distance).toFixed(2)}'`
+    : (course?.chordDistance != null
+      ? `${parseFloat(course.chordDistance).toFixed(2)}'`
+      : (plottedLenFt != null ? `${plottedLenFt.toFixed(2)}'` : ''));
+  return [b, d].filter(Boolean).join(' ');
+}
+
+export default function DxfPreview({
+  stations,
+  courses,
+  referencePoint = null,
+  commencementPath = [],
+  commencementCourses = [],
+  hasSelfIntersection,
+  width = 600,
+  height = 420,
+  className = '',
+}) {
   const pts = useMemo(() => {
     const raw = stations?.length >= 2 ? stations : null;
     return raw;
   }, [stations]);
 
-  const svgPts = useMemo(() => {
-    if (!pts) return null;
-    const toSvg = buildTransform(pts, width, height);
-    return pts.map(s => toSvg(s.easting, s.northing));
-  }, [pts, width, height]);
+  const tiePts = useMemo(
+    () => (Array.isArray(commencementPath) && commencementPath.length >= 2 ? commencementPath : null),
+    [commencementPath],
+  );
+
+  const { svgPts, svgTiePts } = useMemo(() => {
+    if (!pts) return { svgPts: null, svgTiePts: null };
+    const fitPoints = tiePts ? [...pts, ...tiePts] : pts;
+    const toSvg = buildTransform(fitPoints, width, height);
+    return {
+      svgPts: pts.map(s => toSvg(s.easting, s.northing)),
+      svgTiePts: tiePts ? tiePts.map(s => toSvg(s.easting, s.northing)) : null,
+    };
+  }, [pts, tiePts, width, height]);
 
   if (!pts || !svgPts || svgPts.length < 2) {
     return (
@@ -100,6 +133,7 @@ export default function DxfPreview({ stations, courses, hasSelfIntersection, wid
     );
   })();
   const hasGap = closureGapLength > 0.01;
+  const pocName = referencePoint?.name || 'Point of Commencement';
 
   return (
     <div className={className} style={{ position: 'relative' }}>
@@ -112,6 +146,11 @@ export default function DxfPreview({ stations, courses, hasSelfIntersection, wid
         {hasGap && (
           <span id="svg-qc-gap-badge" style={{ padding: '0.2rem 0.55rem', borderRadius: '999px', fontSize: '0.7rem', fontWeight: 600, background: 'rgba(255,180,0,0.85)', color: '#111' }}>
             Gap {closureGapLength.toFixed(3)} ft
+          </span>
+        )}
+        {svgTiePts && (
+          <span id="svg-tie-badge" style={{ padding: '0.2rem 0.55rem', borderRadius: '999px', fontSize: '0.7rem', fontWeight: 600, background: 'rgba(245,166,35,0.9)', color: '#111' }}>
+            ▲ P.O.C. → P.O.B. tie
           </span>
         )}
       </div>
@@ -127,7 +166,67 @@ export default function DxfPreview({ stations, courses, hasSelfIntersection, wid
           <marker id="arrowhead" markerWidth="6" markerHeight="4" refX="3" refY="2" orient="auto">
             <polygon points="0 0, 6 2, 0 4" fill="var(--accent)" opacity="0.8" />
           </marker>
+          <marker id="tie-arrowhead" markerWidth="7" markerHeight="5" refX="6" refY="2.5" orient="auto">
+            <polygon points="0 0, 7 2.5, 0 5" fill={TIE_COLOR} opacity="0.9" />
+          </marker>
         </defs>
+
+        {/* Point of Commencement → Point of Beginning tie run */}
+        {svgTiePts && svgTiePts.map((p, i) => {
+          if (i >= svgTiePts.length - 1) return null;
+          const p2 = svgTiePts[i + 1];
+          const mid = midpoint(p, p2);
+          const ang = segmentAngle(p, p2);
+          let plottedLen = null;
+          if (tiePts && tiePts[i] && tiePts[i + 1]) {
+            plottedLen = Math.sqrt(
+              Math.pow(tiePts[i + 1].easting - tiePts[i].easting, 2) +
+              Math.pow(tiePts[i + 1].northing - tiePts[i].northing, 2)
+            );
+          }
+          const label = tieLabel(commencementCourses?.[i], plottedLen);
+          return (
+            <g key={`tie-${i}`}>
+              <line
+                x1={p.x} y1={p.y} x2={p2.x} y2={p2.y}
+                stroke={TIE_COLOR} strokeWidth={1.6} strokeDasharray="7,4"
+                markerEnd="url(#tie-arrowhead)"
+              />
+              {label && (
+                <text
+                  x={mid.x} y={mid.y}
+                  textAnchor="middle" dominantBaseline="middle"
+                  fontSize="8.5" fill={TIE_COLOR}
+                  transform={`rotate(${ang},${mid.x},${mid.y})`}
+                  style={{ pointerEvents: 'none', userSelect: 'none' }}
+                  dy="-4"
+                >
+                  {label}
+                </text>
+              )}
+            </g>
+          );
+        })}
+
+        {/* P.O.C. marker (open triangle) */}
+        {svgTiePts && (() => {
+          const p = svgTiePts[0];
+          const r = 6;
+          return (
+            <g>
+              <polygon
+                points={`${p.x},${p.y - r} ${p.x - r * 0.87},${p.y + r * 0.5} ${p.x + r * 0.87},${p.y + r * 0.5}`}
+                fill="none" stroke={TIE_COLOR} strokeWidth={1.6}
+              />
+              <text x={p.x + r + 3} y={p.y - r} fontSize="9" fill={TIE_COLOR} fontWeight={700}>
+                P.O.C.
+              </text>
+              <text x={p.x + r + 3} y={p.y + 2} fontSize="7.5" fill="var(--text-muted)">
+                {pocName.length > 40 ? pocName.slice(0, 40) + '…' : pocName}
+              </text>
+            </g>
+          );
+        })()}
 
         {/* Boundary polyline segments */}
         {svgPts.map((p, i) => {

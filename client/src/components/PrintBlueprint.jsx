@@ -524,7 +524,13 @@ export default function PrintBlueprint({
   closure = null,
   onClose,
   conceptualAnalysis = null,       // Shaded parcel relative size assumptions
-  isOpenEnded = false
+  isOpenEnded = false,
+  referencePoint = null,           // POC → POB tie: { name, northing, easting }
+  commencementPath = [],           // POC … POB vertices (≥ 2 → tie is drawn)
+  commencementCourses = [],        // resolved commencement courses (for labels)
+  initialDeedBook = '',
+  initialDeedPage = '',
+  dxfVersion = 'R12'               // 'R12' | 'R2000'
 }) {
   const [canvasElement, setCanvasElement] = useState(null);
   const [printCanvasElement, setPrintCanvasElement] = useState(null);
@@ -536,8 +542,8 @@ export default function PrintBlueprint({
   const [parcel, setParcel] = useState('');
   const [client, setClient] = useState('');
   const [basisBrg, setBasisBrg] = useState('DEED OF RECORD');
-  const [deedBook, setDeedBook] = useState('');
-  const [deedPage, setDeedPage] = useState('');
+  const [deedBook, setDeedBook] = useState(initialDeedBook || '');
+  const [deedPage, setDeedPage] = useState(initialDeedPage || '');
   const [legalDesc, setLegalDesc] = useState(initialLegalDescription);
   
   // Customizer options
@@ -1723,6 +1729,12 @@ export default function PrintBlueprint({
         areaAcres: area ? parseFloat(area) : 0,
         perimeter: perimeter ? parseFloat(perimeter) : 0,
         basisOfBearings: basisBrg || null,
+        book: deedBook.trim() || null,
+        page: deedPage.trim() || null,
+        dxfVersion,
+        referencePoint: referencePoint || null,
+        commencementPath: Array.isArray(commencementPath) ? commencementPath : [],
+        commencementCourses: Array.isArray(commencementCourses) ? commencementCourses : [],
       };
 
       const res = await authFetchRaw('/dxf/generate', {

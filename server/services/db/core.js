@@ -42,6 +42,9 @@ const COLUMN_CASING_MAP = {
   referencepointname: 'ReferencePointName',
   referencepointnorthing: 'ReferencePointNorthing',
   referencepointeasting: 'ReferencePointEasting',
+  deedbook: 'DeedBook',
+  deedpage: 'DeedPage',
+  instrumentnumber: 'InstrumentNumber',
   pobnorthing: 'PobNorthing',
   pobeasting: 'PobEasting',
   problemname: 'ProblemName',
@@ -511,6 +514,10 @@ async function _runMigrations() {
     { name: 'add_LicenseKeys_RawKey', sql: 'ALTER TABLE LicenseKeys ADD COLUMN RawKey TEXT' },
     // Security fix: clear any plaintext keys previously stored in RawKey — only hashes should be persisted.
     { name: 'clear_LicenseKeys_RawKey', sql: 'UPDATE LicenseKeys SET RawKey = NULL WHERE RawKey IS NOT NULL' },
+    // Recording reference — drives the DXF `<book>_<page>_parcel` / `_pob` layer names.
+    { name: 'add_DeedLogs_DeedBook',       sql: 'ALTER TABLE DeedLogs ADD COLUMN DeedBook TEXT' },
+    { name: 'add_DeedLogs_DeedPage',       sql: 'ALTER TABLE DeedLogs ADD COLUMN DeedPage TEXT' },
+    { name: 'add_DeedLogs_InstrumentNumber', sql: 'ALTER TABLE DeedLogs ADD COLUMN InstrumentNumber TEXT' },
   ];
 
   if (isPostgres) {
@@ -665,6 +672,9 @@ export function mapDeedLog(r) {
     referencePointName: r.ReferencePointName,
     referencePointNorthing: r.ReferencePointNorthing,
     referencePointEasting: r.ReferencePointEasting,
+    deedBook: r.DeedBook ?? null,
+    deedPage: r.DeedPage ?? null,
+    instrumentNumber: r.InstrumentNumber ?? null,
     pobNorthing: r.PobNorthing,
     pobEasting: r.PobEasting,
     fileHash: r.FileHash,

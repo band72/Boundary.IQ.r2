@@ -568,6 +568,9 @@ export default function TraverseMap({
   adjusted,
   courses,
   pob,
+  referencePoint = null,
+  commencementPath = EMPTY_ARRAY,
+  commencementCourses = EMPTY_ARRAY,
   hoveredCourseIndex: hoveredCourseIndexProp,
   setHoveredCourseIndex: setHoveredCourseIndexProp,
   selectedCourseIndex: selectedCourseIndexProp,
@@ -615,12 +618,18 @@ export default function TraverseMap({
 
   const pts = getPts();
 
+  const tiePts = (Array.isArray(commencementPath) && commencementPath.length >= 2) ? commencementPath : null;
+
   const getAllPoints = () => {
     let all = [...pts];
+    if (tiePts) all.push(...tiePts.map(p => ({ northing: p.northing, easting: p.easting })));
     if (tracts && tracts.length > 0) {
       tracts.forEach(t => {
         const tPts = t.traverse?.adjustedStations || t.traverse?.stations || computePointsFromCourses(t.originalCourses || t.courses, t.pob);
         all.push(...tPts);
+        if (Array.isArray(t.traverse?.commencementPath) && t.traverse.commencementPath.length >= 2) {
+          all.push(...t.traverse.commencementPath.map(p => ({ northing: p.northing, easting: p.easting })));
+        }
       });
     }
     return all;
@@ -950,6 +959,58 @@ export default function TraverseMap({
       }
     });
 
+    // ── Point of Commencement → Point of Beginning tie run (dashed amber) ──────
+    if (tiePts) {
+      const TIE = '#f5a623';
+      ctx.save();
+      ctx.setLineDash([8, 5]);
+      ctx.strokeStyle = TIE;
+      ctx.lineWidth = 1.75;
+      ctx.beginPath();
+      ctx.moveTo(tx(tiePts[0].easting), ty(tiePts[0].northing));
+      for (let k = 1; k < tiePts.length; k++) {
+        ctx.lineTo(tx(tiePts[k].easting), ty(tiePts[k].northing));
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Per-segment bearing / distance labels
+      ctx.font = 'bold 8.5px "JetBrains Mono", monospace';
+      ctx.fillStyle = TIE;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let k = 0; k < tiePts.length - 1; k++) {
+        const a = tiePts[k], b = tiePts[k + 1];
+        const c = commencementCourses?.[k] || {};
+        const plotted = Math.hypot(b.northing - a.northing, b.easting - a.easting);
+        const brg = c.bearing || c.chordBearing || '';
+        const dist = c.distance != null ? `${Number(c.distance).toFixed(2)}'`
+          : (c.chordDistance != null ? `${Number(c.chordDistance).toFixed(2)}'` : `${plotted.toFixed(2)}'`);
+        const txt = `${brg} ${dist}`.trim();
+        if (txt) ctx.fillText(txt, (tx(a.easting) + tx(b.easting)) / 2, (ty(a.northing) + ty(b.northing)) / 2 - 7);
+      }
+
+      // P.O.C. marker — open triangle + label
+      const px = tx(tiePts[0].easting), py = ty(tiePts[0].northing);
+      ctx.beginPath();
+      ctx.moveTo(px, py - 7);
+      ctx.lineTo(px - 6, py + 4);
+      ctx.lineTo(px + 6, py + 4);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.fillStyle = TIE;
+      ctx.textAlign = 'left';
+      ctx.font = 'bold 9px Inter, sans-serif';
+      ctx.fillText('P.O.C.', px + 9, py - 4);
+      if (referencePoint?.name) {
+        ctx.font = '7.5px Inter, sans-serif';
+        ctx.fillStyle = 'rgba(200,200,200,0.75)';
+        const nm = referencePoint.name.length > 44 ? referencePoint.name.slice(0, 44) + '…' : referencePoint.name;
+        ctx.fillText(nm, px + 9, py + 6);
+      }
+      ctx.restore();
+    }
+
     // North arrow graphic
     ctx.save();
     ctx.translate(W - 35, 55);
@@ -966,7 +1027,7 @@ export default function TraverseMap({
     ctx.fill();
     ctx.restore();
 
-  }, [canvasElement, pts, courses, activeHoveredIndex, activeSelectedIndex, hoveredVertexIndexLocal, tracts, activeTractIndex, allPtsForBounds, panOffset.x, panOffset.y, zoom]);
+  }, [canvasElement, pts, courses, activeHoveredIndex, activeSelectedIndex, hoveredVertexIndexLocal, tracts, activeTractIndex, allPtsForBounds, panOffset.x, panOffset.y, zoom, tiePts, referencePoint, commencementCourses]);
 
   const handleMouseDown = (e) => {
     setIsPanning(true);
@@ -1212,6 +1273,12 @@ export default function TraverseMap({
           <span style={{ color: 'var(--accent)', fontWeight: 600 }}>● Station</span>
           {'  '}
           <span style={{ color: 'var(--danger)', fontWeight: 600 }}>- - Misclosure Error</span>
+          {tiePts && (
+            <>
+              {'  '}
+              <span style={{ color: '#f5a623', fontWeight: 600 }}>▲ P.O.C. → P.O.B. tie</span>
+            </>
+          )}
         </div>
       </div>
 

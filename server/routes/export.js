@@ -31,6 +31,9 @@ router.post('/geojson', (req, res) => {
       areaAcres: body.areaAcres || body.AreaAcres || 0,
       perimeter: body.perimeter || body.Perimeter || 0,
       basisOfBearings: body.basisOfBearings || body.BasisOfBearings || null,
+      referencePoint: body.referencePoint || body.ReferencePoint || null,
+      commencementPath: Array.isArray(body.commencementPath) ? body.commencementPath : [],
+      commencementCourses: Array.isArray(body.commencementCourses) ? body.commencementCourses : [],
     };
 
     const geoJsonString = generateGeoJson(stations, adjusted, courses, meta);
@@ -86,6 +89,9 @@ router.post('/landxml', (req, res) => {
       areaAcres: body.areaAcres || body.AreaAcres || 0,
       perimeter: body.perimeter || body.Perimeter || 0,
       basisOfBearings: body.basisOfBearings || body.BasisOfBearings || null,
+      referencePoint: body.referencePoint || body.ReferencePoint || null,
+      commencementPath: Array.isArray(body.commencementPath) ? body.commencementPath : [],
+      commencementCourses: Array.isArray(body.commencementCourses) ? body.commencementCourses : [],
     };
 
     const xmlString = generateLandXml(stations, adjusted, courses, meta);

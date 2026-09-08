@@ -101,7 +101,7 @@ export async function extractBoundary(buffer, mimeType, feedback = null) {
 
   console.log(`${getActiveProvider()} raw extraction:`, rawText.substring(0, 200) + '...');
 
-  let { courses, classification, preambleFound, isOpenEnded, cleanJson, mentalMapSummary, conceptualAnalysis, referencePointName, commencementSegments, originalLegalDesc, parcels } = parseStructuredResponse(rawText);
+  let { courses, classification, preambleFound, isOpenEnded, cleanJson, mentalMapSummary, conceptualAnalysis, referencePointName, commencementSegments, book, page, instrumentNumber, originalLegalDesc, parcels } = parseStructuredResponse(rawText);
 
   // Fallback: if LOT_BLOCK or courses is empty, and conceptualAnalysis is missing, run the targeted fallback LLM parser
   if ((classification === 'LOT_BLOCK' || courses.length === 0) && !conceptualAnalysis) {
@@ -138,6 +138,9 @@ export async function extractBoundary(buffer, mimeType, feedback = null) {
     conceptualAnalysis: conceptualAnalysis || null,
     referencePointName: referencePointName || null,
     commencementSegments: commencementSegments || [],
+    book: book || null,
+    page: page || null,
+    instrumentNumber: instrumentNumber || null,
     originalLegalDesc: originalLegalDesc || null,
     parcels: parcels || null
   };
@@ -655,6 +658,10 @@ function getStructureFromRoot(root, cleanJson) {
     const rawCommSegments = root.CommencementSegments || root.commencementSegments || [];
     const commencementSegments = parseSegmentArray(rawCommSegments);
 
+    const book = root.Book ?? root.book ?? root.DeedBook ?? root.deedBook ?? root.Liber ?? root.liber ?? null;
+    const page = root.Page ?? root.page ?? root.DeedPage ?? root.deedPage ?? root.Folio ?? root.folio ?? null;
+    const instrumentNumber = root.InstrumentNumber ?? root.instrumentNumber ?? root.InstrumentNo ?? root.instrumentNo ?? root.ReceptionNumber ?? root.receptionNumber ?? null;
+
     const classification = root.Classification || root.classification || 'LOT_BLOCK';
     const preambleFound = root.PreambleFound === true || root.preambleFound === true;
     const mentalMapSummary = root.MentalMapSummary || root.mentalMapSummary || null;
@@ -667,7 +674,7 @@ function getStructureFromRoot(root, cleanJson) {
       courses = [];
     }
 
-    return { courses, classification, preambleFound, isOpenEnded, cleanJson, mentalMapSummary, conceptualAnalysis, referencePointName, commencementSegments, originalLegalDesc, parcels: parsedParcels };
+    return { courses, classification, preambleFound, isOpenEnded, cleanJson, mentalMapSummary, conceptualAnalysis, referencePointName, commencementSegments, book, page, instrumentNumber, originalLegalDesc, parcels: parsedParcels };
   }
 
   // Legacy flat array
@@ -1016,6 +1023,9 @@ Return ONLY a valid JSON object in this EXACT format. No markdown fences, no exp
     }
   ],
   "ReferencedParcelName": null,
+  "Book": "1234",
+  "Page": "567",
+  "InstrumentNumber": null,
   "Parcels": [
     {
       "ParcelId": "OVERALL_BOUNDARY",
@@ -1052,6 +1062,11 @@ REFERENCED PARCEL: If the boundary calls reference an ADJACENT or EXCEPTION parc
 (e.g. "LESS AND EXCEPT Lot 5", "along the boundary of Parcel B", "as described in Book 12, Page 34"),
 set ReferencedParcelName to the name/reference of that parcel (e.g. "Lot 5, Block 2, Plat Book 12").
 Otherwise set it to null.
+
+RECORDING REFERENCE: Set "Book" and "Page" to the SUBJECT deed's recording book and page
+(e.g. "O.R. Book 1234, Page 567" → "Book": "1234", "Page": "567"), and/or "InstrumentNumber"
+to its instrument/document number. Values may be alphanumeric. Set each to null if not stated.
+Never use the book/page of a referenced or adjacent parcel here.
 
 MULTI-PARCEL & RECORDED PLATS:
 If the document is a recorded plat map containing multiple lots/parcels, or a deed describing multiple parcels, you MUST extract ALL lots/parcels and place them in the "Parcels" array.

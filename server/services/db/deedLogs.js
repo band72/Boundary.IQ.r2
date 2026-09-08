@@ -207,7 +207,28 @@ export async function getRecentBatchesWithStats(limit = 30, userId = null) {
 
 // ── Deed Logs ─────────────────────────────────────────────────────────────────
 
-export async function saveDeedLog(batchId, fileName, parcelName, geoCallCount, linearError, precisionRatio, status, repairStageUsed, extractionJson = null, traverseJson = null, agentTurnsJson = null, trustScore = null, solutionStepsJson = null, referencePointName = null, referencePointNorthing = null, referencePointEasting = null, pobNorthing = null, pobEasting = null, fileHash = null) {
+/**
+ * Resolve the recording reference (book / page / instrument no.) for a DeedLog
+ * row: explicit `extra` values win, else fall back to fields on the parsed
+ * extraction JSON. All three drive the DXF `<book>_<page>_parcel` layer names.
+ */
+function deriveRecordingRef(extractionJson, extra = {}) {
+  let book = extra.deedBook ?? extra.book ?? null;
+  let page = extra.deedPage ?? extra.page ?? null;
+  let instrumentNumber = extra.instrumentNumber ?? null;
+  if ((book == null || page == null || instrumentNumber == null) && extractionJson) {
+    try {
+      const p = typeof extractionJson === 'string' ? JSON.parse(extractionJson) : extractionJson;
+      book = book ?? p.Book ?? p.book ?? p.DeedBook ?? p.deedBook ?? p.Liber ?? p.liber ?? null;
+      page = page ?? p.Page ?? p.page ?? p.DeedPage ?? p.deedPage ?? p.Folio ?? p.folio ?? null;
+      instrumentNumber = instrumentNumber ?? p.InstrumentNumber ?? p.instrumentNumber ?? p.ReceptionNumber ?? p.receptionNumber ?? null;
+    } catch {}
+  }
+  const s = v => (v == null ? null : String(v));
+  return { book: s(book), page: s(page), instrumentNumber: s(instrumentNumber) };
+}
+
+export async function saveDeedLog(batchId, fileName, parcelName, geoCallCount, linearError, precisionRatio, status, repairStageUsed, extractionJson = null, traverseJson = null, agentTurnsJson = null, trustScore = null, solutionStepsJson = null, referencePointName = null, referencePointNorthing = null, referencePointEasting = null, pobNorthing = null, pobEasting = null, fileHash = null, extra = {}) {
   // Ensure batchId exists in BatchRuns to satisfy the foreign key constraint
   const batchExistsRes = await query('SELECT 1 FROM BatchRuns WHERE BatchId = ?', [batchId]);
   if (!batchExistsRes.rows[0]) {
@@ -221,13 +242,15 @@ export async function saveDeedLog(batchId, fileName, parcelName, geoCallCount, l
       finalRefPointName = parsed.ReferencePointName || parsed.referencePointName || null;
     } catch {}
   }
+  const { book: deedBook, page: deedPage, instrumentNumber } = deriveRecordingRef(extractionJson, extra);
 
   await query(`
     INSERT INTO DeedLogs (
       BatchId, FileName, ParcelName, GeoCallCount, LinearError, PrecisionRatio, Status, RepairStageUsed, Timestamp,
       ExtractionJson, TraverseJson, AgentTurnsJson, TrustScore, SolutionStepsJson,
-      ReferencePointName, ReferencePointNorthing, ReferencePointEasting, PobNorthing, PobEasting, FileHash
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ReferencePointName, ReferencePointNorthing, ReferencePointEasting, PobNorthing, PobEasting, FileHash,
+      DeedBook, DeedPage, InstrumentNumber
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `, [
     batchId, fileName, parcelName, geoCallCount, linearError, precisionRatio, status, repairStageUsed, now(),
     typeof extractionJson === 'object' && extractionJson !== null ? JSON.stringify(extractionJson) : extractionJson,
@@ -235,11 +258,12 @@ export async function saveDeedLog(batchId, fileName, parcelName, geoCallCount, l
     typeof agentTurnsJson === 'object' && agentTurnsJson !== null ? JSON.stringify(agentTurnsJson) : agentTurnsJson,
     trustScore,
     typeof solutionStepsJson === 'object' && solutionStepsJson !== null ? JSON.stringify(solutionStepsJson) : solutionStepsJson,
-    finalRefPointName, referencePointNorthing, referencePointEasting, pobNorthing, pobEasting, fileHash
+    finalRefPointName, referencePointNorthing, referencePointEasting, pobNorthing, pobEasting, fileHash,
+    deedBook, deedPage, instrumentNumber
   ]);
 }
 
-export async function saveCorrectedDeed(fileName, parcelName, status, repairStageUsed, extractionJson, traverseJson, agentTurnsJson = null, trustScore = null, solutionStepsJson = null, referencePointName = null, referencePointNorthing = null, referencePointEasting = null, pobNorthing = null, pobEasting = null, fileHash = null) {
+export async function saveCorrectedDeed(fileName, parcelName, status, repairStageUsed, extractionJson, traverseJson, agentTurnsJson = null, trustScore = null, solutionStepsJson = null, referencePointName = null, referencePointNorthing = null, referencePointEasting = null, pobNorthing = null, pobEasting = null, fileHash = null, extra = {}) {
   let finalRefPointName = referencePointName;
   if (!finalRefPointName && extractionJson) {
     try {
@@ -247,6 +271,7 @@ export async function saveCorrectedDeed(fileName, parcelName, status, repairStag
       finalRefPointName = parsed.ReferencePointName || parsed.referencePointName || null;
     } catch {}
   }
+  const { book: deedBook, page: deedPage, instrumentNumber } = deriveRecordingRef(extractionJson, extra);
 
   const rowRes = await query('SELECT Id, BatchId FROM DeedLogs WHERE LOWER(FileName) = LOWER(?) ORDER BY Timestamp DESC LIMIT 1', [fileName]);
   const row = rowRes.rows[0];
@@ -269,11 +294,14 @@ export async function saveCorrectedDeed(fileName, parcelName, status, repairStag
       SET Status = ?, RepairStageUsed = ?, ExtractionJson = ?, TraverseJson = ?, AgentTurnsJson = ?,
           TrustScore = ?, SolutionStepsJson = ?, Timestamp = ?,
           ReferencePointName = ?, ReferencePointNorthing = ?, ReferencePointEasting = ?,
-          PobNorthing = ?, PobEasting = ?, FileHash = ?
+          PobNorthing = ?, PobEasting = ?, FileHash = ?,
+          DeedBook = COALESCE(?, DeedBook), DeedPage = COALESCE(?, DeedPage),
+          InstrumentNumber = COALESCE(?, InstrumentNumber)
       WHERE Id = ?
     `, [
       status, repairStageUsed, extStr, travStr, turnsStr, trustScore, stepsStr, now(),
-      finalRefPointName, referencePointNorthing, referencePointEasting, pobNorthing, pobEasting, fileHash, row.Id
+      finalRefPointName, referencePointNorthing, referencePointEasting, pobNorthing, pobEasting, fileHash,
+      deedBook, deedPage, instrumentNumber, row.Id
     ]);
     return row.Id;
   } else {
@@ -281,12 +309,14 @@ export async function saveCorrectedDeed(fileName, parcelName, status, repairStag
       INSERT INTO DeedLogs (
         BatchId, FileName, ParcelName, GeoCallCount, LinearError, PrecisionRatio, Status, RepairStageUsed, Timestamp,
         ExtractionJson, TraverseJson, AgentTurnsJson, TrustScore, SolutionStepsJson,
-        ReferencePointName, ReferencePointNorthing, ReferencePointEasting, PobNorthing, PobEasting, FileHash
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING Id
+        ReferencePointName, ReferencePointNorthing, ReferencePointEasting, PobNorthing, PobEasting, FileHash,
+        DeedBook, DeedPage, InstrumentNumber
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING Id
     `, [
       batchId, fileName, parcelName || 'Manual Corrected', 0, 0, 0, status, repairStageUsed, now(),
       extStr, travStr, turnsStr, trustScore, stepsStr,
-      finalRefPointName, referencePointNorthing, referencePointEasting, pobNorthing, pobEasting, fileHash
+      finalRefPointName, referencePointNorthing, referencePointEasting, pobNorthing, pobEasting, fileHash,
+      deedBook, deedPage, instrumentNumber
     ]);
     return result.rows[0]?.Id || result.rows[0]?.id;
   }

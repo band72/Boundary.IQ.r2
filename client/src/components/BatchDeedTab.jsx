@@ -110,6 +110,7 @@ export default function BatchDeedTab() {
         return {
           fileName: deed.fileName,
           parcelName: deed.parcelName || deed.fileName,
+          parcelId: deed.parcelName || deed.fileName,
           stations,
           adjusted,
           courses,
@@ -117,9 +118,13 @@ export default function BatchDeedTab() {
           state: deed.state,
           areaAcres: traverse.AreaAcres ?? traverse.areaAcres ?? 0,
           perimeter: traverse.Perimeter ?? traverse.perimeter ?? 0,
+          book: deed.book ?? deed.deedBook ?? null,
+          page: deed.page ?? deed.deedPage ?? null,
           referencePointName: deed.referencePointName,
           referencePointNorthing: deed.referencePointNorthing,
           referencePointEasting: deed.referencePointEasting,
+          commencementPath: Array.isArray(deed.commencementPath) ? deed.commencementPath : [],
+          commencementCourses: Array.isArray(deed.commencementCourses) ? deed.commencementCourses : [],
           pobNorthing: deed.pobNorthing,
           pobEasting: deed.pobEasting
         };
@@ -827,6 +832,12 @@ export default function BatchDeedTab() {
           stations:         r.traverse.stations,
           adjustedStations: r.traverse.adjustedStations,
           courses:          r.extraction?.courses || [],
+          book:             r.extraction?.book ?? r.book ?? null,
+          page:             r.extraction?.page ?? r.page ?? null,
+          instrumentNumber: r.extraction?.instrumentNumber ?? null,
+          referencePoint:      r.traverse.referencePoint ?? null,
+          commencementPath:    r.traverse.commencementPath ?? [],
+          commencementCourses: r.traverse.commencementCourses ?? [],
           meta: {
             parcel:         r.traverse.parcelName || r.fileName || 'boundary',
             perimeter:      r.traverse.perimeter,

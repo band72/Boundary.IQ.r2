@@ -34,10 +34,37 @@ export function generateGeoJson(stations, adjusted, courses, meta = {}) {
     }
   };
 
+  const features = [feature];
+  const tieFeature = buildCommencementFeature(meta);
+  if (tieFeature) features.push(tieFeature);
+
   return JSON.stringify({
     type: 'FeatureCollection',
-    features: [feature]
+    features
   }, null, 2);
+}
+
+/**
+ * Build a GeoJSON LineString Feature for the Point-of-Commencement → Point-of-
+ * Beginning tie run, mirroring the DXF `<book>_<page>_pob` layer. Returns null
+ * when the deed begins directly at the POB.
+ */
+function buildCommencementFeature(meta = {}) {
+  const path = Array.isArray(meta.commencementPath) ? meta.commencementPath : [];
+  if (path.length < 2) return null;
+  return {
+    type: 'Feature',
+    properties: {
+      type: 'commencement-tie',
+      layer: 'pob',
+      referencePoint: meta.referencePoint?.name || 'Point of Commencement',
+      note: 'POC to POB tie — not part of the parcel perimeter or area.'
+    },
+    geometry: {
+      type: 'LineString',
+      coordinates: path.map(p => [p.easting, p.northing])
+    }
+  };
 }
 
 /**
@@ -170,8 +197,40 @@ export function generateLandXml(stations, adjusted, courses, meta = {}) {
   xml += `      </CoordGeom>\n`;
   xml += `    </Parcel>\n`;
   xml += `  </Parcels>\n`;
+  xml += commencementAlignmentXml(meta);
   xml += `</LandXML>\n`;
 
+  return xml;
+}
+
+/**
+ * LandXML <Alignments> block describing the Point-of-Commencement → Point-of-
+ * Beginning tie run. Returns '' when the deed begins directly at the POB.
+ */
+function commencementAlignmentXml(meta = {}) {
+  const path = Array.isArray(meta.commencementPath) ? meta.commencementPath : [];
+  if (path.length < 2) return '';
+  let length = 0;
+  for (let i = 0; i < path.length - 1; i++) {
+    length += Math.hypot(
+      path[i + 1].northing - path[i].northing,
+      path[i + 1].easting - path[i].easting,
+    );
+  }
+  const name = (meta.referencePoint?.name || 'POC_TO_POB').replace(/[^a-zA-Z0-9_\-]/g, '_');
+  let xml = `  <Alignments name="Commencement">\n`;
+  xml += `    <Alignment name="${name}" length="${length.toFixed(4)}" staStart="0.0000" desc="Point of Commencement to Point of Beginning tie">\n`;
+  xml += `      <CoordGeom>\n`;
+  for (let i = 0; i < path.length - 1; i++) {
+    const a = path[i], b = path[i + 1];
+    xml += `        <Line>\n`;
+    xml += `          <Start>${a.northing.toFixed(4)} ${a.easting.toFixed(4)}</Start>\n`;
+    xml += `          <End>${b.northing.toFixed(4)} ${b.easting.toFixed(4)}</End>\n`;
+    xml += `        </Line>\n`;
+  }
+  xml += `      </CoordGeom>\n`;
+  xml += `    </Alignment>\n`;
+  xml += `  </Alignments>\n`;
   return xml;
 }
 

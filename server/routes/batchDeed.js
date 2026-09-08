@@ -93,6 +93,20 @@ router.post('/process', upload.array('images', 20), async (req, res) => {
     const store = userSettingsStore.getStore();
     if (store) store.aiRequestType = 'batch-deed';
 
+    // BYO Google API key (Easy Deed form) — lets a user run a batch with their
+    // own Gemini key. Forces the gemini provider for THIS request only
+    // (AsyncLocalStorage-scoped); never logged.
+    const byoGeminiKey = String(
+      (req.body && req.body.geminiApiKey) || req.headers['x-gemini-api-key'] || ''
+    ).trim();
+    if (store && byoGeminiKey) {
+      store.geminiApiKey = byoGeminiKey;
+      store.activeProvider = 'gemini';
+      if (!String(store.activeModel || '').toLowerCase().startsWith('gemini')) {
+        store.activeModel = 'gemini-3.5-flash';
+      }
+    }
+
     if (!lockService.acquirePerUser(req.user.id)) {
       const elapsedSec = lockService.statusPerUser(req.user.id);
       return res.status(503).json({
@@ -130,9 +144,12 @@ router.post('/process', upload.array('images', 20), async (req, res) => {
       }
     }
 
-    // Check file size limits based on billing plan
+    // Check file size limits based on billing plan. A BYO key raises the ceiling
+    // to the pro tier (the user is paying Google directly for extraction).
     const userPlan = req.user.plan || 'free';
-    const maxSizeBytes = PLAN_MAX_FILE_SIZE[userPlan] || PLAN_MAX_FILE_SIZE.free;
+    const maxSizeBytes = byoGeminiKey
+      ? Math.max(PLAN_MAX_FILE_SIZE[userPlan] || 0, PLAN_MAX_FILE_SIZE.pro)
+      : (PLAN_MAX_FILE_SIZE[userPlan] || PLAN_MAX_FILE_SIZE.free);
     for (const f of files) {
       if (f.size > maxSizeBytes) {
         if (hasLock) lockService.release('batchdeed-process');
@@ -142,39 +159,43 @@ router.post('/process', upload.array('images', 20), async (req, res) => {
             fs.unlinkSync(fileToClean.path);
           }
         }
-        const planLimitStr = userPlan === 'free' ? '0.5 MB' : userPlan === 'basic' ? '1.0 MB' : userPlan === 'pro' ? '10 MB' : '20 MB';
+        const planLimitStr = `${(maxSizeBytes / 1024 / 1024).toFixed(1)} MB`;
         return res.status(400).json({
-          error: `File size limit exceeded. Your plan (${userPlan}) allows files up to ${planLimitStr}.`,
+          error: byoGeminiKey
+            ? `File size limit exceeded. Files must be under ${planLimitStr}.`
+            : `File size limit exceeded. Your plan (${userPlan}) allows files up to ${planLimitStr}.`,
           code: 'FILE_SIZE_LIMIT_EXCEEDED'
         });
       }
     }
 
-    // Check daily credit limits based on number of uploaded files
-    const creditCheck = await db.checkDailyLimit(req.user.id, req.user.plan, req.user.role, files.length);
-    if (!creditCheck.allowed) {
-      if (hasLock) lockService.release('batchdeed-process');
-      // Clean up uploaded files
-      for (const f of files) {
-        if (f.path && fs.existsSync(f.path)) {
-          fs.unlinkSync(f.path);
+    // Daily credit gate — skipped for BYO-key batches (no platform quota used).
+    if (!byoGeminiKey) {
+      const creditCheck = await db.checkDailyLimit(req.user.id, req.user.plan, req.user.role, files.length);
+      if (!creditCheck.allowed) {
+        if (hasLock) lockService.release('batchdeed-process');
+        // Clean up uploaded files
+        for (const f of files) {
+          if (f.path && fs.existsSync(f.path)) {
+            fs.unlinkSync(f.path);
+          }
         }
+        return res.status(429).json({
+          error: 'Daily credit limit reached.',
+          code: 'DAILY_LIMIT_REACHED',
+          used: creditCheck.used,
+          limit: creditCheck.limit,
+          requested: files.length,
+          upgradeUrl: '/billing',
+          message: req.user.plan === 'free'
+            ? `This batch requires ${files.length} credits, but you only have ${creditCheck.limit - creditCheck.used} free credits remaining today. Upgrade to Pro for more solves, or paste your own Google API key.`
+            : `This batch requires ${files.length} credits, but you only have ${creditCheck.limit - creditCheck.used} credits remaining today under your ${req.user.plan} plan.`,
+        });
       }
-      return res.status(429).json({
-        error: 'Daily credit limit reached.',
-        code: 'DAILY_LIMIT_REACHED',
-        used: creditCheck.used,
-        limit: creditCheck.limit,
-        requested: files.length,
-        upgradeUrl: '/billing',
-        message: req.user.plan === 'free'
-          ? `This batch requires ${files.length} credits, but you only have ${creditCheck.limit - creditCheck.used} free credits remaining today. Upgrade to Pro for more solves.`
-          : `This batch requires ${files.length} credits, but you only have ${creditCheck.limit - creditCheck.used} credits remaining today under your ${req.user.plan} plan.`,
-      });
-    }
 
-    // Increment usage counter for all files in the batch
-    await db.incrementDailyUsage(req.user.id, files.length);
+      // Increment usage counter for all files in the batch
+      await db.incrementDailyUsage(req.user.id, files.length);
+    }
 
     const storageType = process.env.UPLOAD_STORAGE_TYPE || 'persistent';
     if (storageType === 'cloud') {

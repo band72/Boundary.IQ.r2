@@ -305,6 +305,43 @@ describe('POST /api/batchdeed/process — daily credit limit', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// 6a. BYO Google API key (Easy Reader form)
+//     Runs AFTER the daily-credit block, so freeUserId is already at its limit.
+// ─────────────────────────────────────────────────────────────────────────────
+describe('POST /api/batchdeed/process — BYO Google API key (Easy Reader)', () => {
+  const postWithKey = (token, file, key) => {
+    const form = new FormData();
+    form.append('geminiApiKey', key);
+    form.append('images', new Blob([file.content], { type: 'application/pdf' }), file.name);
+    return fetch(`${baseUrl}/api/batchdeed/process`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: form,
+    });
+  };
+
+  it('skips the daily credit gate — a free user at their limit still processes', async () => {
+    const res = await postWithKey(freeToken, createTestFile('deed.pdf', 100), 'AIzaTESTKEY123');
+    expect(res.status).toBe(200);
+    const data = JSON.parse((await res.text()).trim());
+    expect(Array.isArray(data.results)).toBe(true);
+  });
+
+  it('raises the file-size ceiling to the pro tier (5 MB accepted for a free user)', async () => {
+    const res = await postWithKey(freeToken, createTestFile('big.pdf', 5 * 1024 * 1024), 'AIzaTESTKEY123');
+    expect(res.status).not.toBe(400);
+    expect(res.status).not.toBe(429);
+  });
+
+  it('still rejects a file above the raised ceiling', async () => {
+    const res = await postWithKey(freeToken, createTestFile('huge.pdf', 11 * 1024 * 1024), 'AIzaTESTKEY123');
+    expect(res.status).toBe(400);
+    const data = await res.json();
+    expect(data.code).toBe('FILE_SIZE_LIMIT_EXCEEDED');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // 6. Concurrent lock (per-user)
 // ─────────────────────────────────────────────────────────────────────────────
 describe('POST /api/batchdeed/process — concurrent lock', () => {

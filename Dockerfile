@@ -1,8 +1,9 @@
 # Stage 1: Build the React client SPA
 FROM node:20-slim AS client-builder
-# Build stamp shown in the app header (falls back to 'dev' if unset).
-ARG APP_VERSION=""
-ENV VITE_APP_VERSION=$APP_VERSION
+# Build stamp shown in the app header. VITE_APP_VERSION comes from
+# client/package.json; APP_COMMIT carries the git short SHA (no .git in context).
+ARG APP_COMMIT=""
+ENV VITE_APP_COMMIT=$APP_COMMIT
 WORKDIR /app/client
 COPY client/package*.json ./
 RUN npm ci

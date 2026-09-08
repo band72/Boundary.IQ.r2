@@ -22,9 +22,11 @@ import { useAuthContext } from './context/AuthContext';
 import { AuthPluginProvider } from './plugins';
 import { API } from './config.js';
 
-// Build stamp injected by vite.config.js (git short SHA + build time)
-const APP_VERSION = import.meta.env.VITE_APP_VERSION || 'dev';
+// Build stamp injected by vite.config.js
+const APP_VERSION = import.meta.env.VITE_APP_VERSION || 'dev';   // semver from client/package.json
+const APP_COMMIT = import.meta.env.VITE_APP_COMMIT || '';        // git short SHA
 const BUILD_TIME = import.meta.env.VITE_BUILD_TIME || '';
+const BUILD_LABEL = ['v' + APP_VERSION, APP_COMMIT, BUILD_TIME].filter(Boolean).join(' · ');
 
 // ─── Tab Error Boundary ────────────────────────────────────────────────────────
 class TabErrorBoundary extends Component {
@@ -304,9 +306,9 @@ function AppShell() {
           <div
             className="header-badge"
             style={{ marginRight: '1rem' }}
-            title={BUILD_TIME ? `Build ${APP_VERSION} · ${BUILD_TIME}` : `Build ${APP_VERSION}`}
+            title={`Build ${BUILD_LABEL}`}
           >
-            BETA · {APP_VERSION}
+            BETA · v{APP_VERSION}
           </div>
 
           {/* User Profile Badge */}

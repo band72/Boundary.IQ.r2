@@ -27,4 +27,9 @@ export default defineConfig([
       'react-hooks/preserve-manual-memoization': 'off',
     },
   },
+  {
+    // Build / test tooling runs in Node, not the browser.
+    files: ['vite.config.js', 'vitest.config.js', 'src/test/**/*.{js,jsx}'],
+    languageOptions: { globals: globals.node },
+  },
 ])

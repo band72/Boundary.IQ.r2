@@ -21,6 +21,10 @@ import { useAuthContext } from './context/AuthContext';
 import { AuthPluginProvider } from './plugins';
 import { API } from './config.js';
 
+// Build stamp injected by vite.config.js (git short SHA + build time)
+const APP_VERSION = import.meta.env.VITE_APP_VERSION || 'dev';
+const BUILD_TIME = import.meta.env.VITE_BUILD_TIME || '';
+
 // ─── Tab Error Boundary ────────────────────────────────────────────────────────
 class TabErrorBoundary extends Component {
   constructor(props) {
@@ -295,7 +299,13 @@ function AppShell() {
           <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginLeft: '0.5rem' }}>
             Survey Intelligence Platform
           </span>
-          <div className="header-badge" style={{ marginRight: '1rem' }}>BETA · v1.0</div>
+          <div
+            className="header-badge"
+            style={{ marginRight: '1rem' }}
+            title={BUILD_TIME ? `Build ${APP_VERSION} · ${BUILD_TIME}` : `Build ${APP_VERSION}`}
+          >
+            BETA · {APP_VERSION}
+          </div>
 
           {/* User Profile Badge */}
           <div className="user-badge" style={{ marginLeft: 'auto' }}>

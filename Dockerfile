@@ -1,5 +1,8 @@
 # Stage 1: Build the React client SPA
 FROM node:20-slim AS client-builder
+# Build stamp shown in the app header (falls back to 'dev' if unset).
+ARG APP_VERSION=""
+ENV VITE_APP_VERSION=$APP_VERSION
 WORKDIR /app/client
 COPY client/package*.json ./
 RUN npm ci

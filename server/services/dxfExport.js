@@ -785,6 +785,7 @@ export function generateCombinedDxf(parcels, opts = {}) {
   const version = normalizeDxfVersion(opts.dxfVersion ?? opts.version ?? parcels[0]?.dxfVersion);
   const d = new Drawing({ version });
   const usedBoundaryLayers = new Set();
+  const usedTieLayers = new Set();
 
   // 1. Align coordinates of adjacent lots sharing boundary segments
   const positionedParcels = [];
@@ -939,7 +940,17 @@ export function generateCombinedDxf(parcels, opts = {}) {
     }
     usedBoundaryLayers.add(layerBoundary);
 
-    const layerTie = `${prefix}_POB`;
+    // Same collision-avoidance as layerBoundary — a parcel and its own
+    // exception/easement can share a book/page prefix, and both may have
+    // distinct commencement ties that need separable POB layers.
+    let layerTie = `${prefix}_POB`;
+    if (usedTieLayers.has(layerTie)) {
+      const tag = isException ? 'EXC' : (isEasement ? 'EASE' : '2');
+      layerTie = `${prefix}_${tag}_POB`;
+      let tieN = 2;
+      while (usedTieLayers.has(layerTie)) layerTie = `${prefix}_${tag}${++tieN}_POB`;
+    }
+    usedTieLayers.add(layerTie);
     const layerText = `C-PROP-ANNO-${safeName}`;
     const layerPoints = `C-PROP-NODE-${safeName}`;
     const layerError = `C-PROP-ERR-${safeName}`;

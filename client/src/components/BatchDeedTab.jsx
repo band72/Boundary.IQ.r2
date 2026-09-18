@@ -824,7 +824,6 @@ export default function BatchDeedTab() {
     const r = results.results[activeIdx];
     if (!r?.traverse) { alert('No traverse data to export.'); return; }
     try {
-      const { n: activePobN, e: activePobE } = getPobCoordinates();
       const res = await fetch(`${API}/dxf/generate`, {
         method: 'POST',
         headers: getHeaders({ 'Content-Type': 'application/json' }),
@@ -838,17 +837,13 @@ export default function BatchDeedTab() {
           referencePoint:      r.traverse.referencePoint ?? null,
           commencementPath:    r.traverse.commencementPath ?? [],
           commencementCourses: r.traverse.commencementCourses ?? [],
-          meta: {
-            parcel:         r.traverse.parcelName || r.fileName || 'boundary',
-            perimeter:      r.traverse.perimeter,
-            areaAcres:      r.traverse.areaAcres,
-            precisionRatio: r.traverse.closure?.precisionRatio,
-            pobNorthing:    parseFloat(activePobN),
-            pobEasting:     parseFloat(activePobE),
-            county:         county || null,
-            state:          stateVal || null,
-            compassRuleApplied: r.traverse.compassRuleApplied || false,
-          },
+          // Top-level, not nested — server/routes/dxf.js's /generate handler
+          // reads these off `body.*` directly, not `body.meta.*`.
+          parcel:    r.traverse.parcelName || r.fileName || 'boundary',
+          perimeter: r.traverse.perimeter,
+          areaAcres: r.traverse.areaAcres,
+          county:    county || null,
+          state:     stateVal || null,
         }),
       });
       if (!res.ok) { const e = await res.json(); throw new Error(e.error || 'DXF export failed'); }

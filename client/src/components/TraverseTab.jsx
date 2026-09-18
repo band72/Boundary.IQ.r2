@@ -647,11 +647,12 @@ export default function TraverseTab() {
   const applyFixedCourses = () => {
     if (!fixDeedResult) return;
 
-    // Adopt the deed's recording reference when the parser found one.
+    // Adopt the deed's recording reference — cleared when the newly parsed
+    // deed has none, so a prior deed's Book/Page can't linger via localStorage.
     const parsedBook = fixDeedResult.book ?? fixDeedResult.tracts?.[0]?.book ?? null;
     const parsedPage = fixDeedResult.page ?? fixDeedResult.tracts?.[0]?.page ?? null;
-    if (parsedBook != null && String(parsedBook).trim()) setDeedBook(String(parsedBook).trim());
-    if (parsedPage != null && String(parsedPage).trim()) setDeedPage(String(parsedPage).trim());
+    setDeedBook(parsedBook != null && String(parsedBook).trim() ? String(parsedBook).trim() : '');
+    setDeedPage(parsedPage != null && String(parsedPage).trim() ? String(parsedPage).trim() : '');
 
     // Keep the commencement run so a later manual recompute can re-send it.
     const firstApplied = fixDeedResult.tracts?.[0] || fixDeedResult;

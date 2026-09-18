@@ -18,6 +18,7 @@ import { createChildLogger } from '../logger.js';
 import { userSettingsStore } from '../services/db/context.js';
 import admin from 'firebase-admin';
 import { getMulterStoragePath, uploadToGcs } from '../services/storageUtils.js';
+import { validateGeminiKey } from '../services/llm/geminiProvider.js';
 
 const log = createChildLogger('batchDeed');
 const router = Router();
@@ -95,10 +96,23 @@ router.post('/process', upload.array('images', 20), async (req, res) => {
 
     // BYO Google API key (Easy Deed form) — lets a user run a batch with their
     // own Gemini key. Forces the gemini provider for THIS request only
-    // (AsyncLocalStorage-scoped); never logged.
-    const byoGeminiKey = String(
+    // (AsyncLocalStorage-scoped); never logged. Validated against Google before
+    // it's trusted to bypass the platform credit gate / raise the size ceiling —
+    // otherwise any non-empty garbage string would grant those privileges.
+    const rawGeminiKey = String(
       (req.body && req.body.geminiApiKey) || req.headers['x-gemini-api-key'] || ''
     ).trim();
+    let byoGeminiKey = '';
+    if (rawGeminiKey) {
+      const isValidKey = await validateGeminiKey(rawGeminiKey);
+      if (!isValidKey) {
+        return res.status(400).json({
+          error: 'The provided Gemini API key could not be verified. Please check the key and try again.',
+          code: 'INVALID_GEMINI_KEY'
+        });
+      }
+      byoGeminiKey = rawGeminiKey;
+    }
     if (store && byoGeminiKey) {
       store.geminiApiKey = byoGeminiKey;
       store.activeProvider = 'gemini';

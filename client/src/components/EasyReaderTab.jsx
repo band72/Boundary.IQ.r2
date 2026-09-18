@@ -25,13 +25,12 @@ function StatusBadge({ status }) {
 }
 
 function download(filename, text, mime = 'text/plain') {
-  const a = Object.assign(document.createElement('a'), {
-    href: URL.createObjectURL(new Blob([text], { type: mime })),
-    download: filename,
-  });
+  const url = URL.createObjectURL(new Blob([text], { type: mime }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: filename });
   document.body.appendChild(a);
   a.click();
   a.remove();
+  URL.revokeObjectURL(url);
 }
 
 export default function EasyReaderTab() {
@@ -51,7 +50,10 @@ export default function EasyReaderTab() {
     const kept = [];
     const rejected = [];
     for (const f of incoming) {
-      if (ALLOWED_EXT.includes(extOf(f.name))) kept.push(f);
+      // Matches BatchDeedTab's policy: accept by extension, or by MIME type
+      // for images/PDFs so a renamed-but-valid file (e.g. missing extension) isn't rejected.
+      const isAllowed = ALLOWED_EXT.includes(extOf(f.name)) || f.type.startsWith('image/') || f.type === 'application/pdf';
+      if (isAllowed) kept.push(f);
       else rejected.push(f.name);
     }
     setFiles((prev) => {
@@ -148,13 +150,15 @@ export default function EasyReaderTab() {
         throw new Error(e.error || 'DXF export failed');
       }
       const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
       const a = Object.assign(document.createElement('a'), {
-        href: URL.createObjectURL(blob),
+        href: url,
         download: `${(r.fileName || 'boundary').replace(/\.[^.]+$/, '')}.dxf`,
       });
       document.body.appendChild(a);
       a.click();
       a.remove();
+      URL.revokeObjectURL(url);
     } catch (e) {
       setError(`DXF export failed for ${r.fileName}: ${e.message}`);
     } finally {

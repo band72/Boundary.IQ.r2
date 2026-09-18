@@ -1220,9 +1220,18 @@ export function extractRecordingReference(text) {
     text.match(/(?:O\.?\s*R\.?|OFFICIAL\s+RECORDS?|DEED)\s*(?:BOOK|VOL(?:UME)?)\s*([A-Za-z0-9-]+)\s*,?\s*(?:AT\s+)?PAGES?\s*([A-Za-z0-9-]+)/i)
     // "Liber 4567, Folio 89" / "Liber 4567 Page 89" (NY, MD, MI, etc.)
     || text.match(/\bLIBER\s*([A-Za-z0-9-]+)\s*,?\s*(?:AT\s+)?(?:FOLIO|PAGE)S?\s*([A-Za-z0-9-]+)/i)
-    // bare "Book 1234, Page 567" — but never a plat / map / condominium book
-    || (!/\b(?:PLAT|MAP|CONDOMINIUM)\s+BOOK/i.test(text)
-        && text.match(/\bBOOK\s+([0-9]{1,6})\s*,?\s*(?:AT\s+)?PAGES?\s+([0-9]{1,6})\b/i));
+    // bare "Book 1234, Page 567" — but never a plat / map / condominium book.
+    // Checked per-candidate (not document-wide) so an unrelated "Plat Book"
+    // mention elsewhere in the text doesn't suppress the real recording ref.
+    || (() => {
+      const bareBookRe = /\bBOOK\s+([0-9]{1,6})\s*,?\s*(?:AT\s+)?PAGES?\s+([0-9]{1,6})\b/gi;
+      let candidate;
+      while ((candidate = bareBookRe.exec(text))) {
+        const precedingContext = text.slice(Math.max(0, candidate.index - 20), candidate.index);
+        if (!/\b(?:PLAT|MAP|CONDOMINIUM)\s*$/i.test(precedingContext)) return candidate;
+      }
+      return null;
+    })();
   if (bpMatch) { out.book = bpMatch[1]; out.page = bpMatch[2]; }
 
   const instrMatch =

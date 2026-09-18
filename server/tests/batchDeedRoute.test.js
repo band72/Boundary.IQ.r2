@@ -49,6 +49,12 @@ vi.mock('../services/geminiVision.js', () => ({
   hasBoundaryKeywords: vi.fn(() => true),
 }));
 
+// BYO-key requests validate the key against Google before trusting it — stub
+// that network call so tests control pass/fail without hitting the real API.
+vi.mock('../services/llm/geminiProvider.js', () => ({
+  validateGeminiKey: vi.fn(async (key) => key === 'AIzaTESTKEY123'),
+}));
+
 vi.mock('../services/docConversion.js', () => ({
   isWordDocument: vi.fn(() => false),
   convertToPdf: vi.fn(async (bytes) => bytes),
@@ -338,6 +344,13 @@ describe('POST /api/batchdeed/process — BYO Google API key (Easy Reader)', () 
     expect(res.status).toBe(400);
     const data = await res.json();
     expect(data.code).toBe('FILE_SIZE_LIMIT_EXCEEDED');
+  });
+
+  it('rejects a key that fails Google validation, without granting BYO privileges', async () => {
+    const res = await postWithKey(freeToken, createTestFile('deed.pdf', 100), 'garbage-not-a-real-key');
+    expect(res.status).toBe(400);
+    const data = await res.json();
+    expect(data.code).toBe('INVALID_GEMINI_KEY');
   });
 });
 

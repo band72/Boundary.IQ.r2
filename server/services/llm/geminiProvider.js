@@ -110,6 +110,32 @@ export async function extractViaGemini(buffer, mimeType, prompt, model) {
   return rawText;
 }
 
+// ── Key validation ────────────────────────────────────────────────────────────
+// Cheap, quota-free call used to confirm a BYO key is real before it's trusted
+// to bypass the platform credit gate / file-size ceiling.
+export async function validateGeminiKey(apiKey) {
+  if (!apiKey) return false;
+  try {
+    let url = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1';
+    const customHeaders = {};
+    const isAccessToken = !apiKey.startsWith('AIzaSy') && !apiKey.startsWith('AQ.');
+    if (isAccessToken) {
+      customHeaders['Authorization'] = `Bearer ${apiKey}`;
+    } else {
+      url += `&key=${apiKey}`;
+    }
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: customHeaders,
+      signal: AbortSignal.timeout(8_000),
+    });
+    return res.ok;
+  } catch (err) {
+    log.warn({ err: err.message }, 'Gemini key validation request failed');
+    return false;
+  }
+}
+
 // ── Quota / error classifier ──────────────────────────────────────────────────
 export function isGeminiQuotaError(err) {
   return err.message.includes('429') || err.message.includes('403') || err.message.includes('401') ||

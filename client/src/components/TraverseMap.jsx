@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { resolveLabels, getLeaderIntersection } from '../utils/labelLayout';
 import { authFetch } from '../api';
 
@@ -609,18 +609,20 @@ export default function TraverseMap({
   const activeHoveredIndex = hoveredCourseIndexProp !== undefined ? hoveredCourseIndexProp : hoveredCourseIndexLocal;
   const activeSelectedIndex = selectedCourseIndexProp !== undefined ? selectedCourseIndexProp : null;
   
-  const getPts = () => {
+  // Memoized on the actual geometry inputs (not on pan/zoom/hover state) so
+  // pan/hover re-renders don't re-run computePointsFromCourses or rebuild
+  // these arrays every frame, which previously forced a full canvas redraw
+  // on every mousemove tick.
+  const pts = useMemo(() => {
     if (adjusted?.length) return adjusted;
     if (stations?.length) return stations.map(s => ({ northing: s.northing, easting: s.easting }));
     if (courses?.length) return computePointsFromCourses(courses, pob);
-    return [];
-  };
-
-  const pts = getPts();
+    return EMPTY_ARRAY;
+  }, [adjusted, stations, courses, pob]);
 
   const tiePts = (Array.isArray(commencementPath) && commencementPath.length >= 2) ? commencementPath : null;
 
-  const getAllPoints = () => {
+  const allPtsForBounds = useMemo(() => {
     let all = [...pts];
     if (tiePts) all.push(...tiePts.map(p => ({ northing: p.northing, easting: p.easting })));
     if (tracts && tracts.length > 0) {
@@ -633,9 +635,7 @@ export default function TraverseMap({
       });
     }
     return all;
-  };
-
-  const allPtsForBounds = getAllPoints();
+  }, [pts, tiePts, tracts]);
 
   useEffect(() => {
     if (!canvasElement || !pts || pts.length < 2) return;

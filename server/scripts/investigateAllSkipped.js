@@ -6,7 +6,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_DIR = path.resolve(__dirname, '..');
 const DEED_DIR = '/home/artwalk/Downloads/training-20260530T124201Z-3-001/training/Legal Descriptions';
 const EXTRACT_DIR = path.join(DEED_DIR, '_extracted');
-const REPORT_FILE = path.resolve(SERVER_DIR, '../deed_batch_report.json');
+const DOCS_REPORT = path.resolve(SERVER_DIR, '../docs/reports/deed_batch_report.json');
+const REPORT_FILE = fs.existsSync(DOCS_REPORT) ? DOCS_REPORT : path.resolve(SERVER_DIR, '../deed_batch_report.json');
 
 if (!fs.existsSync(REPORT_FILE)) {
   console.error(`Report file not found at ${REPORT_FILE}`);

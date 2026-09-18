@@ -48,8 +48,14 @@ const OFFSET = offsetArg ? parseInt(offsetArg) : 0;
 const MODEL  = modelArg || DEFAULT_LOCAL_MODEL;
 
 const cleanModel = MODEL.replace(/[:.]/g, '_');
-const REPORT_FILE = path.join(SERVER_DIR, `../deed_batch_report_${cleanModel}.json`);
-const SUMMARY_FILE= path.join(SERVER_DIR, `../deed_batch_summary_${cleanModel}.md`);
+const DOCS_DIR = path.join(SERVER_DIR, '../docs');
+const REPORTS_DIR = path.join(DOCS_DIR, 'reports');
+const SUMMARIES_DIR = path.join(DOCS_DIR, 'summaries');
+if (!fs.existsSync(REPORTS_DIR)) fs.mkdirSync(REPORTS_DIR, { recursive: true });
+if (!fs.existsSync(SUMMARIES_DIR)) fs.mkdirSync(SUMMARIES_DIR, { recursive: true });
+
+const REPORT_FILE = path.join(REPORTS_DIR, `deed_batch_report_${cleanModel}.json`);
+const SUMMARY_FILE= path.join(SUMMARIES_DIR, `deed_batch_summary_${cleanModel}.md`);
 
 console.log(`📋 Boundary.IQ — Headless Deed Batch Runner (direct service call)`);
 console.log(`   Deed dir  : ${DEED_DIR}`);
@@ -386,7 +392,7 @@ fs.writeFileSync(REPORT_FILE, JSON.stringify(
   { generatedAt: new Date().toISOString(), stats, results }, null, 2
 ));
 try {
-  fs.copyFileSync(REPORT_FILE, path.join(SERVER_DIR, '../deed_batch_report.json'));
+  fs.copyFileSync(REPORT_FILE, path.join(REPORTS_DIR, 'deed_batch_report.json'));
 } catch (copyErr) {
   console.warn(`Could not copy compat report file: ${copyErr.message}`);
 }
@@ -431,7 +437,7 @@ for (const f of errors.slice(0, 30)) {
 
 fs.writeFileSync(SUMMARY_FILE, md);
 try {
-  fs.copyFileSync(SUMMARY_FILE, path.join(SERVER_DIR, '../deed_batch_summary.md'));
+  fs.copyFileSync(SUMMARY_FILE, path.join(SUMMARIES_DIR, 'deed_batch_summary.md'));
 } catch (copyErr) {
   console.warn(`Could not copy compat summary file: ${copyErr.message}`);
 }

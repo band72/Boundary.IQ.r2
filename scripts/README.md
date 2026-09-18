@@ -11,3 +11,4 @@ This directory houses project launcher and standalone orchestration scripts.
 - **`requirements.txt`**: Python dependencies for `agent.py`.
 
 For server-internal batch processing, DB queries, and headless test runners, see [`server/scripts/`](../server/scripts).
+`server/scripts/` and this folder serve distinct purposes (server-internal dev tooling vs. project launchers).

@@ -112,7 +112,7 @@ export const ALLOWED_ORIGINS = getEnv('ALLOWED_ORIGINS')
 export const GOOGLE_CLIENT_ID = getEnv('GOOGLE_CLIENT_ID');
 export const INVITE_ONLY = getBool('INVITE_ONLY');
 export const RESEND_API_KEY = getEnv('RESEND_API_KEY');
-export const EMAIL_FROM = getEnv('EMAIL_FROM') || 'noreply@boundary.iq';
+export const EMAIL_FROM = getEnv('EMAIL_FROM') || 'support@banks.land';
 export const EMAIL_FROM_NAME = getEnv('EMAIL_FROM_NAME') || 'Boundary.IQ';
 
 // ── Billing ───────────────────────────────────────────────────────────────────

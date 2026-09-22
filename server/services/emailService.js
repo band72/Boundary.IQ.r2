@@ -5,13 +5,13 @@
  *
  * Set RESEND_API_KEY and EMAIL_FROM in .env to activate:
  *   RESEND_API_KEY=re_...
- *   EMAIL_FROM=noreply@yourdomain.com
+ *   EMAIL_FROM=support@banks.land
  *   EMAIL_FROM_NAME=Boundary.IQ
  */
 import { RESEND_API_KEY, EMAIL_FROM, EMAIL_FROM_NAME, FRONTEND_URL } from '../config.js';
 
 const RESEND_KEY  = RESEND_API_KEY;
-const FROM_ADDR   = EMAIL_FROM || 'noreply@boundary.iq';
+const FROM_ADDR   = EMAIL_FROM || 'support@banks.land';
 const FROM_NAME   = EMAIL_FROM_NAME || 'Boundary.IQ';
 const FROM        = `${FROM_NAME} <${FROM_ADDR}>`;
 const APP_URL     = FRONTEND_URL || 'http://localhost:5174';

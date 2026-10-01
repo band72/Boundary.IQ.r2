@@ -201,9 +201,36 @@ export async function extractRaw(buffer, mimeType, prompt) {
     if (allowFallback && (isQuota || isNetOrTimeout)) {
       const fallbackModel = process.env.OLLAMA_FALLBACK_MODEL || 'gemma4:26b';
       const reason = isQuota ? 'quota/denied' : 'timeout/network error';
-      log.warn({ err: err.message.slice(0, 80), fallback: fallbackModel, reason }, `Gemini API call failed (${reason}) — falling back to Ollama`);
-      return extractViaOllama(activeBuffer, activeMime, activePrompt, fallbackModel);
+      log.warn({ err: err.message.slice(0, 300), fallback: fallbackModel, reason }, `Gemini API call failed (${reason}) — falling back to Ollama`);
+      try {
+        return await extractViaOllama(activeBuffer, activeMime, activePrompt, fallbackModel);
+      } catch (ollamaErr) {
+        // No Ollama on this host (always the case on Cloud Run/Fly) -- report
+        // the Gemini failure that actually caused this, not "ECONNREFUSED :11434".
+        if (isOllamaUnreachable(ollamaErr)) {
+          log.error({ geminiErr: err.message.slice(0, 300) }, 'Ollama fallback unavailable — surfacing original Gemini error');
+          throw new Error(describeGeminiError(err), { cause: err });
+        }
+        throw ollamaErr;
+      }
     }
     throw err;
   }
+}
+
+function isOllamaUnreachable(err) {
+  const code = err?.code || err?.cause?.code;
+  const msg = String(err?.message || '').toLowerCase();
+  return code === 'ECONNREFUSED' || code === 'ENOTFOUND' || msg.includes('econnrefused') || msg.includes('enotfound');
+}
+
+function describeGeminiError(err) {
+  const status = Number(/Gemini API returned (\d{3})/.exec(err?.message || '')?.[1]) || null;
+  if (status === 401 || status === 403) {
+    return `Gemini rejected the API key (HTTP ${status}). Check the Gemini API key in your Settings, or the server's GEMINI_API_KEY.`;
+  }
+  if (status === 429) {
+    return 'Gemini quota exceeded (HTTP 429). Try again later or check your Gemini plan limits.';
+  }
+  return `Gemini request failed: ${String(err?.message || err).slice(0, 300)}`;
 }

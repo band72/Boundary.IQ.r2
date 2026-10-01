@@ -18,6 +18,20 @@ let _geminiApiKey = GEMINI_API_KEY || null;
 export function setGeminiKey(key) { _geminiApiKey = key; }
 export function getGeminiKey()    { return getGeminiApiKey(_geminiApiKey); }
 
+// A stray newline/space/quote around a pasted key or Secret Manager value
+// makes it fail the AIzaSy/AQ. prefix check below, so it gets sent as an
+// OAuth Bearer token and Google answers 401 "invalid authentication credentials".
+function cleanKey(key) {
+  return String(key || '').trim().replace(/^["']|["']$/g, '').trim();
+}
+
+function authFor(apiKey) {
+  const isAccessToken = !apiKey.startsWith('AIza') && !apiKey.startsWith('AQ.');
+  return isAccessToken
+    ? { query: '', headers: { Authorization: `Bearer ${apiKey}` } }
+    : { query: `key=${encodeURIComponent(apiKey)}`, headers: {} };
+}
+
 // ── Retry-aware POST ──────────────────────────────────────────────────────────
 async function postWithRetry(url, payload, customHeaders = {}) {
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
@@ -49,7 +63,7 @@ async function postWithRetry(url, payload, customHeaders = {}) {
 
 // ── Core Gemini extraction ────────────────────────────────────────────────────
 export async function extractViaGemini(buffer, mimeType, prompt, model) {
-  const apiKey = getGeminiApiKey(_geminiApiKey);
+  const apiKey = cleanKey(getGeminiApiKey(_geminiApiKey));
   if (!apiKey) throw new Error('Gemini API key not configured.');
 
   const parts = [{ text: prompt }];
@@ -62,17 +76,11 @@ export async function extractViaGemini(buffer, mimeType, prompt, model) {
     generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
   };
 
+  const auth = authFor(apiKey);
   let url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-  const customHeaders = {};
+  if (auth.query) url += `?${auth.query}`;
 
-  const isAccessToken = !apiKey.startsWith('AIzaSy') && !apiKey.startsWith('AQ.');
-  if (isAccessToken) {
-    customHeaders['Authorization'] = `Bearer ${apiKey}`;
-  } else {
-    url += `?key=${apiKey}`;
-  }
-
-  const { status, body } = await postWithRetry(url, payload, customHeaders);
+  const { status, body } = await postWithRetry(url, payload, auth.headers);
 
   if (status < 200 || status >= 300) {
     log.error({ status, body: body.slice(0, 200) }, 'Gemini API error');
@@ -113,20 +121,16 @@ export async function extractViaGemini(buffer, mimeType, prompt, model) {
 // ── Key validation ────────────────────────────────────────────────────────────
 // Cheap, quota-free call used to confirm a BYO key is real before it's trusted
 // to bypass the platform credit gate / file-size ceiling.
-export async function validateGeminiKey(apiKey) {
+export async function validateGeminiKey(rawKey) {
+  const apiKey = cleanKey(rawKey);
   if (!apiKey) return false;
   try {
+    const auth = authFor(apiKey);
     let url = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1';
-    const customHeaders = {};
-    const isAccessToken = !apiKey.startsWith('AIzaSy') && !apiKey.startsWith('AQ.');
-    if (isAccessToken) {
-      customHeaders['Authorization'] = `Bearer ${apiKey}`;
-    } else {
-      url += `&key=${apiKey}`;
-    }
+    if (auth.query) url += `&${auth.query}`;
     const res = await fetch(url, {
       method: 'GET',
-      headers: customHeaders,
+      headers: auth.headers,
       signal: AbortSignal.timeout(8_000),
     });
     return res.ok;

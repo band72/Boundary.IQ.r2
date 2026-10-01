@@ -223,6 +223,7 @@ export default function BatchDeedTab() {
   const [retryStats, setRetryStats] = useState(null); // {total,fixed,stillFailing,notFound}
   const [retryAbort, setRetryAbort] = useState(null); // AbortController
   const retryLogRef = useRef(null);
+  const localFolderRef = useRef(null);
   const [serverLocked, setServerLocked] = useState(false);
   const [lockElapsed, setLockElapsed]   = useState(0);
 
@@ -1320,8 +1321,37 @@ export default function BatchDeedTab() {
               flexShrink: 0
             }}
           >
-            📁 Browse
+            📁 Browse Server
           </button>
+          <button
+            className="btn btn-ghost"
+            onClick={() => localFolderRef.current?.click()}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.45rem',
+              padding: '0.6rem 0.9rem',
+              height: '40px',
+              flexShrink: 0
+            }}
+            title="Upload a local folder of deeds directly from your computer"
+          >
+            📂 Select Local Folder
+          </button>
+          <input
+            ref={localFolderRef}
+            type="file"
+            webkitdirectory=""
+            directory=""
+            multiple
+            hidden
+            onChange={e => {
+              if (e.target.files && e.target.files.length > 0) {
+                addFiles(e.target.files);
+                setFolderError('');
+              }
+            }}
+          />
           <input
             type="text"
             placeholder="/home/user/Downloads/TrainPDF/Regency-Title"
@@ -1340,7 +1370,16 @@ export default function BatchDeedTab() {
           </button>
         </div>
 
-        {folderError && <div className="alert alert-error" style={{ marginTop: '0.75rem' }}>⚠ {folderError}</div>}
+        {folderError && (
+          <div className="alert alert-error" style={{ marginTop: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+            <div>⚠ {folderError}</div>
+            {(folderError.includes('cloud') || folderError.includes('Directory not found') || folderError.includes('not allowed')) && (
+              <div style={{ fontSize: '0.8rem', opacity: 0.9 }}>
+                💡 <strong>Tip:</strong> When using the cloud version ({window.location.hostname}), remote servers cannot read paths on your computer. Click <strong>📂 Select Local Folder</strong> above to load deeds directly from your machine, or run Boundary.IQ locally (<code style={{ background: 'rgba(0,0,0,0.3)', padding: '0.1rem 0.35rem', borderRadius: '3px' }}>npm run dev</code>).
+              </div>
+            )}
+          </div>
+        )}
 
         {folderManifest && (
           <div style={{ marginTop: '1rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>

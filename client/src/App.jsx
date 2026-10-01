@@ -142,7 +142,7 @@ function TabSpinner() {
 // status:  'live' | 'testing' — 'testing' shows a chip in the sidebar for admin
 const TABS = [
   { id: 'traverse',  icon: '📐', label: 'Deed Reader',      minRole: 'user',  minPlan: 'free', status: 'live'    },
-  { id: 'plat',      icon: '🛰',  label: 'Plat Extraction',  minRole: 'user',  minPlan: 'free', status: 'live'    },
+  { id: 'plat',      icon: '🛰',  label: 'Parcel Extraction',  minRole: 'user',  minPlan: 'free', status: 'live'    },
   { id: 'writer',    icon: '✍️',  label: 'Deed Writer',      minRole: 'user',  minPlan: 'free', status: 'live'    },
   { id: 'batch',     icon: '📦',  label: 'Batch Deed',       minRole: 'user',  minPlan: 'free', status: 'live'    },
   { id: 'easyreader',icon: '⚡',  label: 'Easy Reader',      minRole: 'user',  minPlan: 'free', status: 'live'    },
@@ -473,7 +473,7 @@ function AppShell() {
                 {tab === 'plat'      && (
                   hasAccess(user, TABS.find(t => t.id === 'plat'))
                     ? <PlatTab />
-                    : <TestingWall feature="Plat Extraction" icon="🛰" />
+                    : <TestingWall feature="Parcel Extraction" icon="🛰" />
                 )}
                 {tab === 'writer'    && (
                   hasAccess(user, TABS.find(t => t.id === 'writer'))

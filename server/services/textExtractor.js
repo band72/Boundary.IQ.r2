@@ -11,7 +11,7 @@ import crypto from 'crypto';
 import pdfParse from 'pdf-parse';
 import { convertToPdf, isWordDocument } from './docConversion.js';
 import { ocrFile as ocrDaemonFile } from './ocrDaemon.js';
-import { hasBoundaryKeywords } from './llm/ocrPostProcess.js';
+import { hasBoundaryKeywords, stripAltaBoilerplate } from './llm/ocrPostProcess.js';
 import { createChildLogger } from '../logger.js';
 
 const log = createChildLogger('textExtractor');
@@ -72,6 +72,7 @@ export async function ensureExtractedText(filePath, fileName, fileBytes, validPa
       log.debug({ file: fileName, ext }, 'Extracting text via pdf-parse');
       const data = await pdfParse(fileBytes);
       text = data.text ? data.text.trim() : '';
+      if (text) text = stripAltaBoilerplate(text).trim();
     }
 
     // Fallback to OCR if digital text is empty or lacks boundary keywords

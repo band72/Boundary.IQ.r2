@@ -1,0 +1,26 @@
+# Core numerics / geometry
+numpy>=1.26
+
+# Raster processing, tracing, and vectorization
+opencv-python-headless>=4.9
+scikit-image>=0.22
+
+# Plotting / MapCheck drawing output (used by scripts/solve_block9_cogo.py,
+# imported by web/server.py)
+matplotlib>=3.8
+
+# Web app (web/server.py)
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+
+# NOTE: the upstream project's requirements.txt also lists pytesseract and
+# easyocr for OCR. Neither is used by the code path this sidecar actually
+# serves (engine/plat_pipeline.py's solve_uploaded_plat, called from
+# web/server.py's /api/analyze) -- that path shells out to the system
+# `tesseract` binary via subprocess (engine/ocr.py), not the Python
+# bindings. Both are intentionally omitted here since easyocr pulls in
+# PyTorch (order of ~1-2GB). They're only needed by engine/handdrawn_extractor.py
+# and engine/street_extraction.py, neither of which is imported by this
+# trimmed vendor. The `tesseract` system binary IS still required --
+# install it separately (apt: tesseract-ocr).

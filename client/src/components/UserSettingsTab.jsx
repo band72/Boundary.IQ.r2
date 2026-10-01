@@ -7,7 +7,7 @@ import { useAuthContext } from '../context/AuthContext';
 // minRole: 'user' = toggleable by all users | 'admin' = admin-only / in testing
 const PANEL_DEFS = [
   { id: 'traverse',  icon: '📐', label: 'Deed Reader',              desc: 'Core deed parsing, coordinate entry & closure analysis', minRole: 'user',  status: 'live'    },
-  { id: 'plat',      icon: '🛰️', label: 'Plat Extraction',         desc: 'AI-powered OCR for boundary images and PDFs',           minRole: 'user',  status: 'testing' },
+  { id: 'plat',      icon: '🛰️', label: 'Parcel Extraction',         desc: 'AI-powered OCR for boundary images and PDFs',           minRole: 'user',  status: 'testing' },
   { id: 'writer',    icon: '✍️', label: 'Legal Description Writer', desc: 'Generate professional registry legal text',              minRole: 'user',  status: 'testing' },
   { id: 'batch',     icon: '📦', label: 'Batch Deed',               desc: 'Folder scan & batch deed processing pipeline',           minRole: 'user',  status: 'testing' },
   { id: 'easyreader',icon: '⚡', label: 'Easy Reader',              desc: 'Bring-your-own-key batch deed reader with a results grid', minRole: 'user',  status: 'live'    },

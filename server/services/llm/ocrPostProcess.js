@@ -3,9 +3,23 @@
 
 // ── Unicode & OCR artifact normalization ─────────────────────────────────────
 
+export function stripAltaBoilerplate(text) {
+  if (!text || typeof text !== 'string') return '';
+  return text
+    // Strip ALTA headers (e.g. ALTA Commitment for Title Insurance...)
+    .replace(/(?:^|\n)[ \t]*ALTA Commitment for Title Insurance[\s\S]*?(?:Florida Modified[^\n]*\n|\([0-9-]+\)\n)/gi, '\n')
+    // Strip ALTA footer disclaimer blocks
+    .replace(/(?:^|\n)[ \t]*This page is only a part of a \d{4} ALTA Commitment[\s\S]*?Page \d+ of \d+/gi, '\n')
+    // Strip Form numbers and Page numbers
+    .replace(/(?:^|\n)[ \t]*Form \d+ \([0-9-]+\)\s+Page \d+ of \d+/gi, '\n')
+    // Strip isolated First American Title lines
+    .replace(/(?:^|\n)[ \t]*First American Title[™\s]*\n/gi, '\n');
+}
+
 export function normalizeOcrText(text) {
   if (!text) return '';
-  return text
+  let cleaned = stripAltaBoilerplate(text);
+  return cleaned
     .replace(/\bTHENCII\b/gi, 'THENCE')
     .replace(/\bTHENCEE\b/gi, 'THENCE')
     .replace(/\bTHENC\b/gi, 'THENCE')

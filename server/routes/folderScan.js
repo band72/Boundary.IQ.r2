@@ -39,6 +39,7 @@ import {
   getSupportedFiles, inferMimeType, parsePrecisionRatio, shouldInterceptPLSS,
 } from '../services/docClassifier.js';
 import { ensureExtractedText, readWordDocWithFallback } from '../services/textExtractor.js';
+import pdfParse from 'pdf-parse';
 
 const router = Router();
 router.use(requireAuth);
@@ -61,20 +62,53 @@ const BATCH_SIZE = 5;
 
 // GET /api/folderscan/scan
 router.get('/scan', scanLimiter, async (req, res) => {
-  const validPath = validatePath(req.query.path);
-  if (!validPath) return res.status(403).json({ error: 'Path is not allowed. Set BOUNDARY_SCAN_ROOTS env var to configure.' });
-  if (!fs.existsSync(validPath)) return res.status(404).json({ error: `Directory not found: ${validPath}` });
+  const requestedPath = req.query.path || '';
+  const validPath = validatePath(requestedPath);
+  if (!validPath) {
+    return res.status(403).json({
+      error: `Path is not allowed: ${requestedPath}. On cloud servers, remote filesystems are not directly accessible. Use "Upload Local Folder" or run Boundary.IQ locally (npm run dev).`
+    });
+  }
+  if (!fs.existsSync(validPath)) {
+    const isCloudEnv = process.env.NODE_ENV === 'production' && !fs.existsSync('/home/artwalk');
+    const msg = isCloudEnv
+      ? `Directory not found on cloud server: ${validPath}. deed.iq.banks.land runs in the cloud and cannot read local files from your computer's filesystem. Run Boundary.IQ locally (npm run dev) or use "Upload Local Folder" below.`
+      : `Directory not found: ${validPath}`;
+    return res.status(404).json({ error: msg });
+  }
 
-  const files = getSupportedFiles(validPath).map(f => {
+  const files = await Promise.all(getSupportedFiles(validPath).map(async f => {
     const stats = fs.statSync(f);
     const fileName = path.basename(f);
-    const docType = getDocType(f, fileName);
+    let docType = getDocType(f, fileName);
+
+    // If filename classifier returned SKIP (e.g. title commitment or ALTA filename),
+    // check if pre-extracted or quick-parsed PDF text contains traversable boundary courses.
+    if (docType === 'SKIP') {
+      const ext = path.extname(fileName).toLowerCase();
+      const base = path.basename(fileName, ext);
+      const extractedTxt = path.join(validPath, '_extracted', base + '.txt');
+      let text = '';
+      if (fs.existsSync(extractedTxt)) {
+        try { text = fs.readFileSync(extractedTxt, 'utf-8'); } catch {}
+      } else if (ext === '.pdf') {
+        try {
+          const buf = fs.readFileSync(f);
+          const parsed = await pdfParse(buf);
+          text = parsed.text || '';
+        } catch {}
+      }
+      if (text) {
+        docType = getDocType(f, fileName, text);
+      }
+    }
+
     return {
       fileName, fullPath: f, sizeBytes: stats.size, sizeMb: Math.round(stats.size / 1048576 * 100) / 100,
       docType, willProcess: docType !== 'SKIP' && stats.size <= MAX_FILE_SIZE,
       skipReason: docType === 'SKIP' ? 'Non-boundary document' : stats.size > MAX_FILE_SIZE ? 'Exceeds 51 MB' : null,
     };
-  });
+  }));
 
   const total = files.length;
   const toProcess = files.filter(f => f.willProcess).length;
@@ -87,10 +121,29 @@ router.get('/debug-skipped', async (req, res) => {
   if (!validPath) return res.status(403).json({ error: 'Path is not allowed.' });
   if (!fs.existsSync(validPath)) return res.status(404).json({ error: `Directory not found: ${validPath}` });
 
-  const files = getSupportedFiles(validPath).map(f => {
+  const files = await Promise.all(getSupportedFiles(validPath).map(async f => {
     const stats = fs.statSync(f);
     const fileName = path.basename(f);
-    const docType = getDocType(f, fileName);
+    let docType = getDocType(f, fileName);
+    if (docType === 'SKIP') {
+      const ext = path.extname(fileName).toLowerCase();
+      const base = path.basename(fileName, ext);
+      const extractedTxt = path.join(validPath, '_extracted', base + '.txt');
+      let text = '';
+      if (fs.existsSync(extractedTxt)) {
+        try { text = fs.readFileSync(extractedTxt, 'utf-8'); } catch {}
+      } else if (ext === '.pdf') {
+        try {
+          const buf = fs.readFileSync(f);
+          const parsed = await pdfParse(buf);
+          text = parsed.text || '';
+        } catch {}
+      }
+      if (text) {
+        docType = getDocType(f, fileName, text);
+      }
+    }
+
     const upper = fileName.toUpperCase();
     let matchedSkipKeyword = null;
     for (const skip of SKIP_KEYWORDS) { if (upper.includes(skip.toUpperCase())) { matchedSkipKeyword = skip; break; } }
@@ -98,7 +151,7 @@ router.get('/debug-skipped', async (req, res) => {
       fileName, sizeMb: Math.round(stats.size / 1048576 * 100) / 100, docType,
       willProcess: docType !== 'SKIP' && stats.size <= MAX_FILE_SIZE, matchedSkipKeyword,
     };
-  });
+  }));
 
   const skipped = files.filter(f => !f.willProcess);
   res.json({ path: req.query.path, totalFiles: files.length, totalProcessable: files.length - skipped.length, totalSkipped: skipped.length, skippedFiles: skipped });
@@ -283,7 +336,7 @@ router.post('/process-batch', async (req, res) => {
         }
 
         // Check if getDocType returns 'SKIP'
-        const docType = getDocType(filePath, fileName);
+        const docType = getDocType(filePath, fileName, rawDocText);
         if (docType === 'SKIP') {
           console.log(`FolderScan batch: ${fileName} — SKIPPED (getDocType returned SKIP)`);
           results[index] = {
@@ -957,8 +1010,23 @@ router.post('/process-file', async (req, res) => {
     await db.saveBatchRun(batchId, 1, 0.0);
     console.log(`FolderScan processing single file: ${fileName} (hash=${fileHash})`);
 
+    const force = req.query.force === 'true';
+    let rawDocText = '';
+    let resolvedCounty = county;
+    let resolvedState = state;
+
+    // Extract text and resolve county/state early for classification, caching, and output accuracy
+    try {
+      rawDocText = await ensureExtractedText(filePath, fileName, imageBytes, validPath, force);
+      const docInferred = geminiVision.inferCountyStateFromText(rawDocText || '');
+      resolvedCounty = resolvedCounty || docInferred.county || null;
+      resolvedState = resolvedState || docInferred.state || null;
+    } catch (err) {
+      console.warn('Failed early ensureExtractedText / county-state inference:', err.message);
+    }
+
     // Check if getDocType returns 'SKIP'
-    const docType = getDocType(filePath, fileName);
+    const docType = getDocType(filePath, fileName, rawDocText);
     if (docType === 'SKIP') {
       console.log(`FolderScan: ${fileName} — SKIPPED (getDocType returned SKIP)`);
       const result = {
@@ -983,24 +1051,6 @@ router.post('/process-file', async (req, res) => {
 
       await sendResponse('success', result);
       return;
-    }
-
-    // Check cache (unless forced)
-    const force = req.query.force === 'true';
-    let rawDocText = '';
-    let resolvedCounty = county;
-    let resolvedState = state;
-
-    // Resolve county/state early for caching/output accuracy
-    if (!resolvedCounty || !resolvedState) {
-      try {
-        rawDocText = await ensureExtractedText(filePath, fileName, imageBytes, validPath);
-        const docInferred = geminiVision.inferCountyStateFromText(rawDocText || '');
-        resolvedCounty = resolvedCounty || docInferred.county || null;
-        resolvedState = resolvedState || docInferred.state || null;
-      } catch (err) {
-        console.warn('Failed early county/state inference:', err.message);
-      }
     }
 
     if (!force) {
@@ -2056,16 +2106,16 @@ router.post('/retry-failed', async (req, res) => {
 router.get('/browse', async (req, res) => {
   try {
     const roots = getAllowedRoots();
-    const currentPath = req.query.path ? path.resolve(req.query.path) : roots[0];
+    let currentPath = req.query.path ? path.resolve(req.query.path) : roots[0];
 
-    // Validate path to prevent directory traversal
-    const validPath = validatePath(currentPath);
-    if (!validPath) {
-      return res.status(403).json({ error: 'Path is not allowed. Set BOUNDARY_SCAN_ROOTS env var to configure.' });
+    // Validate path to prevent directory traversal; fall back to root if invalid or not found
+    let validPath = validatePath(currentPath);
+    if (!validPath || !fs.existsSync(validPath)) {
+      validPath = roots[0];
     }
 
-    if (!fs.existsSync(validPath)) {
-      return res.status(404).json({ error: `Directory not found: ${validPath}` });
+    if (!validPath || !fs.existsSync(validPath)) {
+      return res.status(404).json({ error: `Directory not found: ${currentPath}` });
     }
 
     const stat = fs.statSync(validPath);

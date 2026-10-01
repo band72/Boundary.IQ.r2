@@ -16,6 +16,7 @@ import { createChildLogger } from '../../logger.js';
 import { pdfOcrCache } from '../llm/pdfProcessor.js';
 import crypto from 'crypto';
 import { getGeminiApiKey, getAllowApiFallback } from '../db/context.js';
+import { stripAltaBoilerplate } from '../llm/ocrPostProcess.js';
 
 const log = createChildLogger('repair');
 
@@ -2352,15 +2353,33 @@ export function detectOpenEnded(text, fileName, aiFlag) {
 export function extractNamedParcels(docText) {
   if (!docText || docText.length < 20) return null;
 
+  let cleanText = stripAltaBoilerplate(docText);
+
+  // Truncate at SCHEDULE B / REQUIREMENTS / EXCEPTIONS if this is a commitment / policy document
+  const schedBIdx = cleanText.search(/(?:^|\n)[ \t]*(?:SCHEDULE\s+B\b|EXHIBIT\s+B\b|PART\s+II[—\s-]+EXCEPTIONS)/i);
+  if (schedBIdx !== -1 && schedBIdx > 200) {
+    cleanText = cleanText.slice(0, schedBIdx);
+  }
+
+  // Truncate non-boundary easements at end of Schedule A if they don't contain THENCE
+  const easementBlockIdx = cleanText.search(/(?:^|\n)[ \t]*TOGETHER\s+WITH[^\n]*EASEMENTS?:/i);
+  if (easementBlockIdx !== -1) {
+    const afterText = cleanText.slice(easementBlockIdx);
+    if (!afterText.toUpperCase().includes('THENCE') && !afterText.toUpperCase().includes('BEGINNING AT')) {
+      cleanText = cleanText.slice(0, easementBlockIdx);
+    }
+  }
+
   const dividers = [];
+  const explicitMatches = [];
 
   // 1. Explicit headers (e.g., "Parcel A", "PARCEL 1", "Tract B", "LOT 2", etc.)
   const explicitRe = /(?:^|\n)[ \t]*(?:Parcel|PARCEL|DEED CASE|DEED|CASE|Tract|TRACT|Lot|LOT)[ \t]+['"“‘'`]*([A-Z0-9]+)['"”’'`]*\b/gi;
   let m;
-  while ((m = explicitRe.exec(docText)) !== null) {
-    const nextNewline = docText.indexOf('\n', m.index + 1);
-    const endOfLine = nextNewline !== -1 ? nextNewline : docText.length;
-    const lineText = docText.slice(m.index, endOfLine).toLowerCase();
+  while ((m = explicitRe.exec(cleanText)) !== null) {
+    const nextNewline = cleanText.indexOf('\n', m.index + 1);
+    const endOfLine = nextNewline !== -1 ? nextNewline : cleanText.length;
+    const lineText = cleanText.slice(m.index, endOfLine).toLowerCase();
     
     // Ignore references disguised as headers
     let isReference = ['herein', 'described', 'referred', 'overlap', 'contiguity', 'as to'].some(k => lineText.includes(k));
@@ -2372,10 +2391,10 @@ export function extractNamedParcels(docText) {
       if (isLot) {
         // Look at the character immediately after the match
         const afterMatchIndex = m.index + m[0].length;
-        const afterMatchChar = docText[afterMatchIndex] || '';
+        const afterMatchChar = cleanText[afterMatchIndex] || '';
         
         // If it's followed by a comma and a lowercase word or common sentence words:
-        const remainingLine = docText.slice(afterMatchIndex, endOfLine).trim();
+        const remainingLine = cleanText.slice(afterMatchIndex, endOfLine).trim();
         const firstWord = remainingLine.split(/[^a-zA-Z]/)[0] || '';
         const isFirstWordLowercase = firstWord && firstWord === firstWord.toLowerCase();
         
@@ -2390,21 +2409,23 @@ export function extractNamedParcels(docText) {
     }
 
     if (!isReference) {
-      dividers.push({
+      const divItem = {
         type: 'explicit',
         label: m[1].toUpperCase(),
         index: m.index,
         length: m[0].length
-      });
+      };
+      dividers.push(divItem);
+      explicitMatches.push(divItem);
     }
   }
 
   // 2. Keyword dividers (e.g., "Together with", "Less and except", etc.)
   const keywordRe = /(?:^|\n)[ \t]*(?:being\s+together\s+with|together\s+with|also\s+together\s+with|and\s+together\s+with|less\s+and\s+except|less\s+and\s+excepting|excepting\s+therefrom|also\s+together\s+with\s+an\s+easement|together\s+with\s+an\s+easement)\b/gi;
-  while ((m = keywordRe.exec(docText)) !== null) {
-    const nextNewline = docText.indexOf('\n', m.index + 1);
-    const endOfLine = nextNewline !== -1 ? nextNewline : docText.length;
-    const lineText = docText.slice(m.index, endOfLine).toLowerCase();
+  while ((m = keywordRe.exec(cleanText)) !== null) {
+    const nextNewline = cleanText.indexOf('\n', m.index + 1);
+    const endOfLine = nextNewline !== -1 ? nextNewline : cleanText.length;
+    const lineText = cleanText.slice(m.index, endOfLine).toLowerCase();
 
     let labelType = 'Easement';
     if (lineText.includes('except') || lineText.includes('therefrom')) {
@@ -2420,15 +2441,21 @@ export function extractNamedParcels(docText) {
   }
 
   // 3. Implicit tract dividers (e.g., "THAT CERTAIN TRACT OR PARCEL", "A PART OF", "A TRACT OF LAND")
-  // Only match if they start a line (paragraph)
+  // Only match if they start a line (paragraph) and do NOT immediately follow an explicit parcel header
   const implicitRe = /(?:^|\n)[ \t]*(?:THAT CERTAIN TRACT OR PARCEL|A PART OF|A TRACT OF LAND|PARCEL NO\.|PART OF THE)[ \t]/gi;
-  while ((m = implicitRe.exec(docText)) !== null) {
-    dividers.push({
-      type: 'implicit',
-      label: 'TRACT',
-      index: m.index,
-      length: m[0].length
-    });
+  while ((m = implicitRe.exec(cleanText)) !== null) {
+    // If an explicit parcel header precedes this implicit match within 350 chars,
+    // it is the preamble of that explicit parcel, NOT a new parcel.
+    const isNearExplicit = explicitMatches.some(em => m.index >= em.index && m.index <= em.index + 350);
+    if (!isNearExplicit) {
+      dividers.push({
+        type: 'implicit',
+        label: 'TRACT',
+        labelType: 'Tract',
+        index: m.index,
+        length: m[0].length
+      });
+    }
   }
 
   // Sort dividers by index
@@ -2437,7 +2464,7 @@ export function extractNamedParcels(docText) {
   // De-duplicate overlapping dividers
   const uniqueDividers = [];
   for (const div of dividers) {
-    if (uniqueDividers.length === 0 || div.index > uniqueDividers[uniqueDividers.length - 1].index + 10) {
+    if (uniqueDividers.length === 0 || div.index > uniqueDividers[uniqueDividers.length - 1].index + 20) {
       uniqueDividers.push(div);
     }
   }
@@ -2448,11 +2475,12 @@ export function extractNamedParcels(docText) {
   const splits = [];
   let easementCount = 0;
   let exceptionCount = 0;
+  let tractCount = 0;
 
   // Check if we need to insert an implicit first parcel
   const firstDiv = uniqueDividers[0];
   if (firstDiv.index > 100) {
-    const preText = docText.slice(0, firstDiv.index);
+    const preText = cleanText.slice(0, firstDiv.index);
     if (gemini.hasBoundaryKeywords(preText)) {
       // Determine label for implicit parcel
       let firstLabel = '1';
@@ -2467,23 +2495,24 @@ export function extractNamedParcels(docText) {
     }
   }
 
-  // Add the explicit/keyword splits
+  // Add the explicit/keyword/implicit splits
   for (let i = 0; i < uniqueDividers.length; i++) {
     const div = uniqueDividers[i];
     const start = div.index;
-    const end = i + 1 < uniqueDividers.length ? uniqueDividers[i + 1].index : docText.length;
+    const end = i + 1 < uniqueDividers.length ? uniqueDividers[i + 1].index : cleanText.length;
 
     let label = '';
     if (div.type === 'explicit') {
       label = div.label;
+    } else if (div.labelType === 'Easement') {
+      easementCount++;
+      label = `Easement_${easementCount}`;
+    } else if (div.labelType === 'Exception') {
+      exceptionCount++;
+      label = `Exception_${exceptionCount}`;
     } else {
-      if (div.labelType === 'Easement') {
-        easementCount++;
-        label = `Easement_${easementCount}`;
-      } else {
-        exceptionCount++;
-        label = `Exception_${exceptionCount}`;
-      }
+      tractCount++;
+      label = `Tract_${tractCount}`;
     }
 
     splits.push({ label, start, end });
@@ -2492,11 +2521,17 @@ export function extractNamedParcels(docText) {
   // Map to final parcel array
   const parcels = [];
   for (const split of splits) {
-    const text = docText.slice(split.start, split.end).trim();
+    const text = cleanText.slice(split.start, split.end).trim();
     if (text.length > 20) {
       const lowerLabel = String(split.label).toLowerCase();
       const isException = lowerLabel.includes('exception') || lowerLabel.includes('less');
       const isEasement = lowerLabel.includes('easement');
+
+      // Omit reference-only exceptions or easements that contain NO boundary courses at all
+      if ((isException || isEasement) && !gemini.hasBoundaryKeywords(text) && !text.toUpperCase().includes('THENCE')) {
+        continue;
+      }
+
       const role = isException ? 'exception' : (isEasement ? 'easement' : 'parent');
       const parcelId = (isNaN(split.label) && !split.label.includes('_')) ? `Parcel ${split.label}` : split.label;
 

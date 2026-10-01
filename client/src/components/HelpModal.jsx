@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 const SECTIONS = [
   { id: 'overview',  icon: '🗺️',  label: 'Overview'           },
   { id: 'traverse',  icon: '📐',  label: 'Traverse Compute'   },
-  { id: 'plat',      icon: '🛰️',  label: 'Plat Extraction'    },
+  { id: 'plat',      icon: '🛰️',  label: 'Parcel Extraction'    },
   { id: 'writer',    icon: '✍️',  label: 'Legal Writer'       },
   { id: 'batch',     icon: '📦',  label: 'Batch Deed'         },
   { id: 'dashboard', icon: '📊',  label: 'Dashboard'          },
@@ -35,7 +35,7 @@ function SectionOverview() {
         <FeatureCard icon="📐" title="Traverse Compute" color="#3d7fff">
           Manual course entry with live closure checking, Compass Rule adjustment, and interactive map output.
         </FeatureCard>
-        <FeatureCard icon="🛰️" title="Plat Extraction" color="#00d4a8">
+        <FeatureCard icon="🛰️" title="Parcel Extraction" color="#00d4a8">
           Upload a PDF or image of a plat or deed. AI reads metes-and-bounds courses and returns JSON instantly.
         </FeatureCard>
         <FeatureCard icon="✍️" title="Legal Writer" color="#a855f7">
@@ -47,7 +47,7 @@ function SectionOverview() {
       </Grid>
 
       <Callout type="tip">
-        <strong>Quickstart:</strong> Go to <strong>Plat Extraction</strong>, drop a PDF deed, hit Extract — then jump to
+        <strong>Quickstart:</strong> Go to <strong>Parcel Extraction</strong>, drop a PDF deed, hit Extract — then jump to
         Traverse Compute to view the closed map and precision ratio.
       </Callout>
 
@@ -124,7 +124,7 @@ function SectionTraverse() {
 function SectionPlat() {
   return (
     <div>
-      <PageTitle icon="🛰️" title="Plat Extraction" subtitle="AI-powered OCR for deed documents" />
+      <PageTitle icon="🛰️" title="Parcel Extraction" subtitle="AI-powered OCR for deed documents" />
       <p style={styles.body}>
         Upload any scanned plat image or deed PDF. Gemini 3.5 Flash (or a local Ollama vision model)
         reads the metes-and-bounds legal language and returns structured JSON courses that load directly

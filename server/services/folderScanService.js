@@ -39,7 +39,10 @@ export function getStateVal(ex, fallback) {
 export function getAllowedRoots() {
   const envRoots = process.env.BOUNDARY_SCAN_ROOTS;
   if (envRoots) return envRoots.split(';').filter(Boolean).map(r => path.resolve(r.trim()));
-  return [os.homedir()];
+  const roots = [os.homedir()];
+  if (fs.existsSync('/home')) roots.push('/home');
+  roots.push(process.cwd());
+  return Array.from(new Set(roots));
 }
 
 /**
@@ -67,17 +70,22 @@ export function validatePath(p) {
     }
   }
 
-  // Strategy 2: remap any /home/<username> prefix to the current user's home directory.
-  normalized = normalized.replace(/^\/home\/[^/]+/, os.homedir());
-
   // Normalize backslashes
   normalized = normalized.replace(/\\/g, '/');
 
-  // Translate to actual location under the extracted training folder if the directly requested ones don't exist
+  // Strategy 2: If the path already exists on disk as-is, preserve it!
   const resolvedCasePath = resolvePathCaseInsensitive(normalized);
   if (fs.existsSync(resolvedCasePath)) {
     normalized = resolvedCasePath;
   } else {
+    // Only remap /home/<user> if the requested path does not exist AND os.homedir() is not root
+    if (os.homedir() && os.homedir() !== '/root') {
+      const candidateHome = normalized.replace(/^\/home\/[^/]+/, os.homedir());
+      if (fs.existsSync(candidateHome)) {
+        normalized = candidateHome;
+      }
+    }
+
     const trainingPattern = /\/Downloads\/training-[^/]+\/training/i;
     if (trainingPattern.test(normalized)) {
       const candidate = resolvePathCaseInsensitive(normalized.replace(trainingPattern, '/Downloads/FILES/training'));

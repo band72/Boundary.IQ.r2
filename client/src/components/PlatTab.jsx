@@ -117,7 +117,7 @@ export default function PlatTab() {
       {/* Title Header */}
       <div>
         <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', margin: '0 0 0.5rem 0', color: 'var(--text-primary)', fontSize: '1.5rem' }}>
-          🗺️ Plat DXF
+          🗺️ Parcel DXF
         </h1>
         <p style={{ margin: 0, color: 'var(--text-muted)', lineHeight: 1.5 }}>
           Upload a scanned survey plat image — the vision model extracts the call table and drafts geometry automatically.
@@ -131,11 +131,11 @@ export default function PlatTab() {
         gap: '1.5rem',
         alignItems: 'start'
       }}>
-        {/* PLAT IMAGE CARD */}
+        {/* PARCEL IMAGE CARD */}
         <div className="card" style={{ background: 'rgba(9,14,26,0.4)', backdropFilter: 'blur(8px)', border: '1px solid var(--border)', boxShadow: '0 4px 24px rgba(0,0,0,0.15)' }}>
           <div className="card-header" style={{ borderBottom: '1px solid var(--border)', paddingBottom: '1rem' }}>
             <div className="card-title">
-              🖼️ PLAT IMAGE
+              🖼️ PARCEL IMAGE
             </div>
           </div>
           <div style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>

@@ -663,7 +663,7 @@ export default function WriterTab() {
                   style={{ minHeight: 130, resize: 'vertical', fontFamily: 'JetBrains Mono, monospace', fontSize: '0.8rem' }}
                 />
                 <div className="alert alert-info" style={{ fontSize: '0.78rem', marginTop: '0.5rem' }}>
-                  💡 Run <strong>Traverse Compute</strong> or <strong>Plat Extraction</strong>, copy the raw JSON from the station table, and paste it here.
+                  💡 Run <strong>Traverse Compute</strong> or <strong>Parcel Extraction</strong>, copy the raw JSON from the station table, and paste it here.
                 </div>
               </div>
             )}

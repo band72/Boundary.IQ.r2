@@ -526,7 +526,7 @@ export default function LoginScreen({ onAuthSuccess }) {
             <div className="feature-item">
               <span className="feature-icon">🛰</span>
               <div>
-                <h4>Deed &amp; Plat Extraction</h4>
+                <h4>Deed &amp; Parcel Extraction</h4>
                 <p>AI-driven legal description parsing with deep analytics</p>
               </div>
             </div>

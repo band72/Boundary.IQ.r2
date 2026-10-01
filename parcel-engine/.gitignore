@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+web/uploads/*
+!web/uploads/.gitkeep
+dxf/custom/*
+data/*.txt
+images/*.png
+!dxf/.gitkeep
+!data/.gitkeep
+!images/.gitkeep

@@ -7,7 +7,7 @@ import { API } from '../config';
 // status:  'live' = released | 'testing' = admin/internal only for now
 const PANEL_DEFS = [
   { id: 'traverse',  icon: '📐', label: 'Deed Reader',              desc: 'Core deed parsing, coordinate entry & closure analysis', color: '#3d7fff', minRole: 'user',  status: 'live'    },
-  { id: 'plat',      icon: '🛰️', label: 'Plat Extraction',         desc: 'AI-powered OCR for boundary images and PDFs',           color: '#00d4a8', minRole: 'user',  status: 'testing' },
+  { id: 'plat',      icon: '🛰️', label: 'Parcel Extraction',         desc: 'AI-powered OCR for boundary images and PDFs',           color: '#00d4a8', minRole: 'user',  status: 'testing' },
   { id: 'writer',    icon: '✍️', label: 'Legal Description Writer', desc: 'Generate professional registry legal text',              color: '#a855f7', minRole: 'user',  status: 'testing' },
   { id: 'batch',     icon: '📦', label: 'Batch Deed',               desc: 'Folder scan & batch deed processing pipeline',           color: '#c97a00', minRole: 'user',  status: 'testing' },
   { id: 'easyreader',icon: '⚡', label: 'Easy Reader',              desc: 'Bring-your-own-key batch deed reader with a results grid', color: '#facc15', minRole: 'user',  status: 'live'    },
@@ -1357,7 +1357,7 @@ export default function SettingsTab({
               </label>
             </div>
 
-            {/* Toggle Plat Extraction */}
+            {/* Toggle Parcel Extraction */}
             <div style={{
               display: 'flex', alignItems: 'center', justifyContent: 'space-between',
               padding: '0.85rem 1.2rem',
@@ -1370,7 +1370,7 @@ export default function SettingsTab({
                 <span style={{ fontSize: '1.2rem' }}>🛰️</span>
                 <div>
                   <div style={{ fontWeight: 600, color: hidePlat ? 'var(--text-muted)' : '#e8eeff', fontSize: '0.85rem' }}>
-                    Plat Extraction Tab
+                    Parcel Extraction Tab
                   </div>
                   <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
                     AI-powered OCR for boundary images and PDFs

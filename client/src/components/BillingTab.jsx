@@ -5,18 +5,18 @@ const PLAN_FEATURES = {
   free: {
     icon: '🆓', name: 'Free', color: '#aaa',
     features: ['5 deed solves per day', 'Traverse Compute (full)', 'Legal Writer (basic)', 'View Dashboard only'],
-    missing: ['Batch Deed processing', 'Plat Extraction AI', 'Unlimited solves', 'Priority support'],
+    missing: ['Batch Deed processing', 'Parcel Extraction AI', 'Unlimited solves', 'Priority support'],
   },
   basic: {
     icon: '🌱', name: 'Basic', color: '#3d7fff',
     price: '$5/month',
     features: ['50 deed solves per day', 'Traverse Compute (full)', 'Legal Writer (pro)', 'Batch Deed processing (basic)'],
-    missing: ['Plat Extraction AI', 'Unlimited solves', 'Priority support'],
+    missing: ['Parcel Extraction AI', 'Unlimited solves', 'Priority support'],
   },
   pro: {
     icon: '⭐', name: 'Pro', color: '#50c878',
     price: '$19.99/month',
-    features: ['Unlimited deed solves', 'Full Batch Deed processing', 'Plat Extraction with AI', 'Full Analytics Dashboard', 'Priority email support'],
+    features: ['Unlimited deed solves', 'Full Batch Deed processing', 'Parcel Extraction with AI', 'Full Analytics Dashboard', 'Priority email support'],
     missing: ['Multi-seat team access', 'Custom AI models', 'API access'],
   },
   enterprise: {

@@ -113,18 +113,20 @@ export function classifyByFilename(fileName) {
  * @param {string} fileName - Basename for classification
  * @returns {'WARRANTY_DEED'|'QUIT_CLAIM_DEED'|'EASEMENT'|'DEDICATION'|'CONDEMNATION'|'ROAD_CLOSING'|'DEED'|'SKIP'}
  */
-export function getDocType(filePath, fileName) {
+export function getDocType(filePath, fileName, rawDocText = null) {
   const dir = path.dirname(filePath);
   const base = path.parse(fileName).name;
   const ext = path.extname(fileName).toLowerCase();
 
-  let raw = '';
-  if (ext === '.txt') {
-    try { raw = fs.readFileSync(filePath, 'utf-8'); } catch {}
-  } else {
-    const extractedTxt = path.join(dir, '_extracted', base + '.txt');
-    if (fs.existsSync(extractedTxt)) {
-      try { raw = fs.readFileSync(extractedTxt, 'utf-8'); } catch {}
+  let raw = rawDocText || '';
+  if (!raw) {
+    if (ext === '.txt') {
+      try { raw = fs.readFileSync(filePath, 'utf-8'); } catch {}
+    } else {
+      const extractedTxt = path.join(dir, '_extracted', base + '.txt');
+      if (fs.existsSync(extractedTxt)) {
+        try { raw = fs.readFileSync(extractedTxt, 'utf-8'); } catch {}
+      }
     }
   }
 
@@ -134,7 +136,7 @@ export function getDocType(filePath, fileName) {
 
       // Filename-level skip check (bypassed if content explicitly contains boundary keywords)
       const upperFileName = fileName.toUpperCase();
-      const hasTraverseContent = txt.includes('THENCE') || txt.includes('BEGINNING AT');
+      const hasTraverseContent = txt.includes('THENCE') || txt.includes('BEGINNING AT') || txt.includes('POINT OF BEGINNING') || txt.includes('COMMENCING AT') || txt.includes('COMMENCE AT');
       for (const skip of SKIP_KEYWORDS) {
         if (upperFileName.includes(skip.toUpperCase())) {
           if (hasTraverseContent) {

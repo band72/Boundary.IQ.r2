@@ -109,6 +109,9 @@ export async function getStatus(bypassCache = false) {
  * Ensures local Ollama is online, spawning a recovery auto-start if connection refused.
  */
 export async function ensureOllamaServiceOnline() {
+  if (process.env.K_SERVICE || process.env.FLY_APP_NAME || process.env.NODE_ENV === 'production') {
+    return false;
+  }
   const status = await getStatus(true); // bypass cache — we know it's offline
   if (status.online) return true;
 

@@ -13,7 +13,7 @@ import crypto from 'crypto';
 import pdfParse from 'pdf-parse';
 import { OCR_CACHE_DIR, OCR_CACHE_MAX_ENTRIES, OCR_CACHE_TTL_DAYS } from '../../config.js';
 import { createChildLogger } from '../../logger.js';
-import { postProcessOcrText, hasBoundaryKeywords } from './ocrPostProcess.js';
+import { postProcessOcrText, hasBoundaryKeywords, stripAltaBoilerplate } from './ocrPostProcess.js';
 import { checkOcrSupport } from '../ocrDaemon.js';
 
 const log = createChildLogger('pdfProcessor');
@@ -98,10 +98,64 @@ async function runPdfToPpm(args, timeout) {
   }
 }
 
-// ── PDF → text ────────────────────────────────────────────────────────────────
+// ── PDF → text with intelligent page-level legal description detection ──────
 export async function extractTextFromPdf(buffer) {
   try {
-    const data = await pdfParse(buffer);
+    const pages = [];
+    let pNum = 0;
+    const pageRender = (pageData) => {
+      const renderOptions = { normalizeWhitespace: false, disableCombineTextItems: false };
+      return pageData.getTextContent(renderOptions).then((textContent) => {
+        let lastY, text = '';
+        for (const item of textContent.items) {
+          if (lastY === item.transform[5] || !lastY) {
+            text += item.str;
+          } else {
+            text += '\n' + item.str;
+          }
+          lastY = item.transform[5];
+        }
+        pNum++;
+        pages.push({ pageNum: pNum, text: text.trim() });
+        return text;
+      });
+    };
+
+    const data = await pdfParse(buffer, { pagerender: pageRender });
+    if (!pages.length) {
+      return data.text ? data.text.trim() : '';
+    }
+
+    // Classify each page: check boundary keywords and filter out non-legal pages
+    const legalPages = [];
+    const skippedPages = [];
+
+    for (const page of pages) {
+      const stripped = stripAltaBoilerplate(page.text).trim();
+      if (hasBoundaryKeywords(stripped)) {
+        legalPages.push({ pageNum: page.pageNum, text: stripped });
+      } else {
+        skippedPages.push(page.pageNum);
+      }
+    }
+
+    // In a multi-page document, if legal description pages are identified,
+    // skip non-legal pages (ALTA conditions, notices, Schedule B exceptions/requirements)
+    if (pages.length > 1 && legalPages.length > 0) {
+      log.info(
+        {
+          totalPages: pages.length,
+          legalPagesCount: legalPages.length,
+          skippedCount: skippedPages.length,
+          retainedPages: legalPages.map(p => p.pageNum),
+        },
+        'PDF Ingestion: Recognized and skipped non-legal description pages'
+      );
+      return legalPages
+        .map(p => `--- PAGE ${p.pageNum} LEGAL DESCRIPTION ---\n${p.text}`)
+        .join('\n\n');
+    }
+
     return data.text ? data.text.trim() : '';
   } catch (err) {
     log.warn({ err: err.message }, 'PDF text extraction failed, falling back to image conversion');
@@ -219,21 +273,31 @@ export async function buildPdfCacheEntry(buffer, pdfHash, modelIsVision) {
     }
   }
 
-  let combinedOcrText = '';
-  let pagesWithKeywords = 0;
-  let firstPageBuffer = pages[0]?.buffer || Buffer.alloc(0);
+  const ocrResults = [];
   for (const page of pages) {
     const pageText = await performLocalOcr(page.buffer);
     if (pageText && pageText.length > 50) {
-      if (hasBoundaryKeywords(pageText)) {
-        log.debug({ page: page.pageNum }, 'Page contains boundary keywords');
-        combinedOcrText += `\n\n--- PAGE ${page.pageNum} LEGAL DESCRIPTION ---\n${pageText}`;
-        pagesWithKeywords++;
-        if (pagesWithKeywords === 1) firstPageBuffer = page.buffer;
-      } else if (pagesWithKeywords === 0 && page.pageNum === 1) {
-        combinedOcrText += `\n\n--- PAGE 1 TEXT (fallback) ---\n${pageText}`;
-      }
+      const hasKeywords = hasBoundaryKeywords(pageText);
+      ocrResults.push({ pageNum: page.pageNum, pageText, buffer: page.buffer, hasKeywords });
     }
+  }
+
+  const legalPages = ocrResults.filter(p => p.hasKeywords);
+  let combinedOcrText = '';
+  let firstPageBuffer = pages[0]?.buffer || Buffer.alloc(0);
+
+  if (legalPages.length > 0) {
+    firstPageBuffer = legalPages[0].buffer;
+    combinedOcrText = legalPages
+      .map(p => `\n\n--- PAGE ${p.pageNum} LEGAL DESCRIPTION ---\n${p.pageText}`)
+      .join('\n\n');
+    log.info(
+      { totalPages: pages.length, legalPages: legalPages.length, kept: legalPages.map(p => p.pageNum) },
+      'OCR Scanned PDF: Retained only legal description pages'
+    );
+  } else if (ocrResults.length > 0) {
+    combinedOcrText = `\n\n--- PAGE 1 TEXT (fallback) ---\n${ocrResults[0].pageText}`;
+    firstPageBuffer = ocrResults[0].buffer;
   }
   return { isScanned: true, extractedText: '', combinedOcrText, firstPageBuffer };
 }

@@ -166,6 +166,35 @@ export async function extractRaw(buffer, mimeType, prompt) {
   if (mimeType === 'text/plain') {
     const textContent = normalizeOcrText(buffer.toString('utf-8'));
     activePrompt = `${prompt}\n\n=========================================\nLEGAL DESCRIPTION TEXT TO PARSE:\n=========================================\n${pruneLongText(textContent)}`;
+  } else if (mimeType === 'application/pdf') {
+    const extractedText = await extractTextFromPdf(buffer);
+    if (extractedText && extractedText.length > 50 && hasBoundaryKeywords(extractedText)) {
+      log.info({ chars: extractedText.length, provider }, 'Digitally-born PDF — extracted and pruned legal description text');
+      const cleanText = pruneLongText(normalizeOcrText(extractedText));
+      activePrompt = `${prompt}\n\n=========================================\nLEGAL DESCRIPTION TEXT (extracted from PDF — use as primary source):\n=========================================\n${cleanText}`;
+      activeBuffer = Buffer.alloc(0);
+      activeMime = 'text/plain';
+    } else {
+      log.info({ provider }, 'PDF lacks digital boundary text — checking OCR cache / pages');
+      const pdfHash = computePdfHash(buffer);
+      let cacheEntry = pdfOcrCache.get(pdfHash) || loadDiskCacheEntry(pdfHash);
+      if (!cacheEntry) {
+        cacheEntry = await buildPdfCacheEntry(buffer, pdfHash, true);
+        pdfOcrCache.set(pdfHash, cacheEntry);
+        persistCacheEntry(pdfHash, cacheEntry);
+      }
+      if (cacheEntry.combinedOcrText && cacheEntry.combinedOcrText.trim().length > 50) {
+        log.info('Scanned PDF with OCR — using pruned OCR text mode');
+        const cleanOcr = pruneLongText(normalizeOcrText(cacheEntry.combinedOcrText));
+        activePrompt = `${prompt}\n\n=========================================\nLEGAL DESCRIPTION TEXT (extracted via OCR — use as primary source):\n=========================================\n${cleanOcr}`;
+        activeBuffer = Buffer.alloc(0);
+        activeMime = 'text/plain';
+      } else if (cacheEntry.firstPageBuffer && cacheEntry.firstPageBuffer.length > 0) {
+        log.info('Scanned PDF without OCR text — falling back to first page image');
+        activeBuffer = cacheEntry.firstPageBuffer;
+        activeMime = 'image/png';
+      }
+    }
   } else if (shouldRunOcrForImage(mimeType, provider, model)) {
     log.info({ model, mimeType }, 'Performing local OCR on image file');
     const ocrText = await performLocalOcr(buffer);

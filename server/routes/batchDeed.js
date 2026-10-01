@@ -19,6 +19,8 @@ import { userSettingsStore } from '../services/db/context.js';
 import admin from 'firebase-admin';
 import { getMulterStoragePath, uploadToGcs } from '../services/storageUtils.js';
 import { validateGeminiKey } from '../services/llm/geminiProvider.js';
+import { extractTextFromPdf } from '../services/llm/pdfProcessor.js';
+import { hasBoundaryKeywords, pruneLongText, stripAltaBoilerplate } from '../services/llm/ocrPostProcess.js';
 
 const log = createChildLogger('batchDeed');
 const router = Router();
@@ -373,6 +375,22 @@ router.post('/process', upload.array('images', 20), async (req, res) => {
             } else {
               throw err;
             }
+          }
+        }
+
+        // PDF digital text extraction, ALTA boilerplate stripping & page pruning
+        if (mime === 'application/pdf') {
+          try {
+            const rawPdfText = await extractTextFromPdf(imageBytes);
+            if (rawPdfText && rawPdfText.length > 50 && hasBoundaryKeywords(rawPdfText)) {
+              const stripped = stripAltaBoilerplate(rawPdfText);
+              const pruned = pruneLongText(stripped);
+              imageBytes = Buffer.from(pruned, 'utf-8');
+              mime = 'text/plain';
+              log.info({ fileName, originalBytes: fileBytes.length, prunedChars: pruned.length }, 'BatchDeed: PDF digital text extracted and pruned of non-legal pages');
+            }
+          } catch (pdfErr) {
+            log.warn({ fileName, err: pdfErr.message }, 'BatchDeed: Failed digital PDF extraction, falling back to raw buffer');
           }
         }
 

@@ -16,8 +16,7 @@ import multer       from 'multer';
 import { requireAuth } from '../middleware/auth.js';
 import { solveDeedText } from '../services/Scripting/deedTextSolver.js';
 import * as traverseSvc from '../services/Scripting/traverse.js';
-import { disambiguateQuadrants } from '../services/Scripting/quadrantDisambiguator.js';
-import pdfParse from 'pdf-parse';
+import { extractTextFromPdf } from '../services/llm/pdfProcessor.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -89,8 +88,7 @@ router.post('/parse-file', upload.single('file'), async (req, res) => {
       text = req.file.buffer.toString('utf8');
     } else if (ext === 'pdf') {
       try {
-        const parsedPdf = await pdfParse(req.file.buffer);
-        text = parsedPdf.text || '';
+        text = await extractTextFromPdf(req.file.buffer);
       } catch (convErr) {
         return res.status(422).json({ error: `PDF text extraction failed: ${convErr.message}` });
       }

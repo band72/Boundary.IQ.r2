@@ -67,7 +67,7 @@ export async function extractViaGemini(buffer, mimeType, prompt, model) {
   if (!apiKey) throw new Error('Gemini API key not configured.');
 
   const parts = [{ text: prompt }];
-  if (mimeType !== 'text/plain') {
+  if (mimeType !== 'text/plain' && buffer && buffer.length > 0) {
     parts.push({ inlineData: { mimeType, data: buffer.toString('base64') } });
   }
 

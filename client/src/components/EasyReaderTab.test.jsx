@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import EasyReaderTab from './EasyReaderTab.jsx';
 
@@ -61,5 +61,53 @@ describe('EasyReaderTab', () => {
 
     expect(screen.getByText(/unsupported file/i)).toBeInTheDocument();
     expect(screen.queryByText('malware.exe')).toBeNull();
+  });
+
+  it('submits files and renders multi-parcel results table correctly', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () => JSON.stringify({
+        succeeded: 2,
+        failed: 0,
+        totalProcessed: 1,
+        results: [
+          {
+            fileName: 'regency.pdf',
+            isMultiParcel: true,
+            status: 'success',
+            parcels: [
+              {
+                fileName: 'regency__Parcel A.pdf',
+                status: 'success',
+                traverse: { areaAcres: 61.7782, closure: { precisionRatio: '1:∞ (Perfect)' }, stations: [{}, {}] },
+                extraction: { courses: [{}, {}, {}] },
+                legalDescription: { legalDescription: 'A part of Section 24...' }
+              },
+              {
+                fileName: 'regency__Parcel B.pdf',
+                status: 'success',
+                traverse: { areaAcres: 5.4253, closure: { precisionRatio: '1:∞ (Perfect)' }, stations: [{}, {}] },
+                extraction: { courses: [{}, {}] },
+                legalDescription: { legalDescription: 'A part of Section 13...' }
+              }
+            ]
+          }
+        ]
+      })
+    });
+
+    const { container } = render(<EasyReaderTab />);
+    fireEvent.change(screen.getByPlaceholderText('AIza…'), { target: { value: 'AIzaTESTKEY' } });
+    const fileInput = container.querySelector('input[type="file"]');
+    fireEvent.change(fileInput, { target: { files: [new File(['dummy'], 'regency.pdf', { type: 'application/pdf' })] } });
+
+    const submit = screen.getByRole('button', { name: /Submit/i });
+    expect(submit).not.toBeDisabled();
+    fireEvent.click(submit);
+
+    expect(await screen.findByText('regency__Parcel A.pdf')).toBeInTheDocument();
+    expect(screen.getByText('regency__Parcel B.pdf')).toBeInTheDocument();
+    expect(screen.getByText('61.7782')).toBeInTheDocument();
+    expect(screen.getByText('5.4253')).toBeInTheDocument();
   });
 });

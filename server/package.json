@@ -19,6 +19,9 @@
     "batch:all": "node scripts/batchHeadless.js",
     "batch:fails": "node scripts/batchHeadless.js --fail-only",
     "batch:ai": "node scripts/batchHeadless.js --use-ai --model=gemini-2.5-flash --fail-only",
+    "batch:regency": "node scripts/batchHeadless.js --file=\"Regency-Commitment - Issued 3.27.25.pdf\"",
+    "easyreader": "node scripts/easyReaderHeadless.js",
+    "easy-reader": "node scripts/easyReaderHeadless.js",
     "query:stats": "node tests/list_summaries.js",
     "query:fails": "node tests/query_all_failed.js",
     "reconstruct-plat": "node scripts/reconstruct_plat_to_dxf.js"

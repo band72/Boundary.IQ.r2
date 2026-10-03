@@ -70,3 +70,4 @@ scratch_*.json
 scratch_*.txt
 
 .venv/
+server/output/

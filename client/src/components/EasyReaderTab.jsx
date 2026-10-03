@@ -166,6 +166,46 @@ export default function EasyReaderTab() {
     }
   };
 
+function flattenResults(results = []) {
+  const rows = [];
+  (results || []).forEach((r, rIdx) => {
+    if (r.isMultiParcel && Array.isArray(r.parcels) && r.parcels.length > 0) {
+      r.parcels.forEach((p, pIdx) => {
+        rows.push({
+          rowKey: `${rIdx}-${pIdx}`,
+          indexLabel: `${rIdx + 1}.${pIdx + 1}`,
+          fileName: p.fileName || `${r.fileName} (${p.label || `Parcel ${pIdx + 1}`})`,
+          displayName: p.fileName || `${r.fileName} — ${p.label || `Parcel ${pIdx + 1}`}`,
+          parentFileName: r.fileName,
+          status: p.status || 'success',
+          traverse: p.traverse,
+          extraction: p.extraction,
+          legalDescription: p.legalDescription,
+          error: p.error,
+          skipReason: p.skipReason,
+          isSubParcel: true,
+        });
+      });
+    } else {
+      rows.push({
+        rowKey: `${rIdx}`,
+        indexLabel: `${rIdx + 1}`,
+        fileName: r.fileName,
+        displayName: r.fileName,
+        parentFileName: r.fileName,
+        status: r.status,
+        traverse: r.traverse,
+        extraction: r.extraction,
+        legalDescription: r.legalDescription,
+        error: r.error,
+        skipReason: r.skipReason,
+        isSubParcel: false,
+      });
+    }
+  });
+  return rows;
+}
+
   const downloadLegal = (r) => {
     const ld = r.legalDescription?.legalDescription;
     if (!ld) return;
@@ -173,14 +213,15 @@ export default function EasyReaderTab() {
   };
 
   const downloadAllLegal = () => {
-    if (!results?.length) return;
-    const body = results.map((r, i) => {
+    const flat = flattenResults(results);
+    if (!flat.length) return;
+    const body = flat.map((r) => {
       const sep = '='.repeat(72);
-      if (r.status === 'error') return `${sep}\nFILE ${i + 1}: ${r.fileName}\nERROR: ${r.error || 'unknown'}\n${sep}`;
+      if (r.status === 'error') return `${sep}\nPARCEL ${r.indexLabel}: ${r.displayName}\nERROR: ${r.error || 'unknown'}\n${sep}`;
       const prec = r.traverse?.closure?.precisionRatio ?? '—';
       const area = r.traverse?.areaAcres != null ? `${r.traverse.areaAcres.toFixed(4)} ac` : '—';
       const ld = r.legalDescription?.legalDescription ?? '(no legal description)';
-      return `${sep}\nFILE ${i + 1}: ${r.fileName}\nStatus: ${r.status}   Precision: ${prec}   Area: ${area}\n\n${ld}\n${sep}`;
+      return `${sep}\nPARCEL ${r.indexLabel}: ${r.displayName}\nStatus: ${r.status}   Precision: ${prec}   Area: ${area}\n\n${ld}\n${sep}`;
     }).join('\n\n');
     download('easy-reader-results.txt', body);
   };
@@ -317,86 +358,89 @@ export default function EasyReaderTab() {
       {error && <div className="alert alert-error" style={{ whiteSpace: 'pre-wrap' }}>⚠ {error}</div>}
 
       {/* Results grid */}
-      {results && (
-        <div className="card">
-          <div className="card-header">
-            <div className="card-title">
-              📊 Results
-              {summary && (
-                <span style={{ fontWeight: 400, fontSize: '0.8rem', color: 'var(--text-muted)', marginLeft: '0.5rem' }}>
-                  {summary.succeeded} solved · {summary.failed} failed · {summary.totalProcessed} total
-                </span>
-              )}
+      {results && (() => {
+        const flatRows = flattenResults(results);
+        return (
+          <div className="card">
+            <div className="card-header">
+              <div className="card-title">
+                📊 Results
+                {summary && (
+                  <span style={{ fontWeight: 400, fontSize: '0.8rem', color: 'var(--text-muted)', marginLeft: '0.5rem' }}>
+                    {flatRows.filter(r => r.status === 'success').length} solved · {flatRows.filter(r => r.status !== 'success').length} failed · {flatRows.length} parcel{flatRows.length !== 1 ? 's' : ''} ({results.length} file{results.length !== 1 ? 's' : ''})
+                  </span>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: '0.4rem' }}>
+                <button className="btn btn-ghost btn-sm" type="button" onClick={downloadAllLegal} disabled={!flatRows.length}>⬇ All legal (.txt)</button>
+                <button className="btn btn-ghost btn-sm" type="button" onClick={downloadJson} disabled={!results.length}>⬇ JSON</button>
+              </div>
             </div>
-            <div style={{ display: 'flex', gap: '0.4rem' }}>
-              <button className="btn btn-ghost btn-sm" type="button" onClick={downloadAllLegal} disabled={!results.length}>⬇ All legal (.txt)</button>
-              <button className="btn btn-ghost btn-sm" type="button" onClick={downloadJson} disabled={!results.length}>⬇ JSON</button>
+            <div style={{ overflowX: 'auto', padding: '0.5rem 0.75rem 0.75rem' }}>
+              <table className="data-table" style={{ width: '100%', fontSize: '0.8rem' }}>
+                <thead>
+                  <tr>
+                    <th style={{ width: 40 }}>#</th>
+                    <th>Boundary / Parcel</th>
+                    <th style={{ width: 90 }}>Status</th>
+                    <th style={{ width: 90, textAlign: 'right' }}>Area (ac)</th>
+                    <th style={{ width: 110 }}>Precision</th>
+                    <th style={{ width: 70, textAlign: 'right' }}>Courses</th>
+                    <th style={{ width: 190 }}>Download</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {flatRows.map((r, i) => {
+                    const area = r.traverse?.areaAcres;
+                    const prec = r.traverse?.closure?.precisionRatio;
+                    const courses = r.extraction?.courses?.length;
+                    const hasDxf = (r.traverse?.stations?.length || 0) >= 2;
+                    const hasLegal = !!r.legalDescription?.legalDescription;
+                    return (
+                      <tr key={r.rowKey || i}>
+                        <td>{r.indexLabel || (i + 1)}</td>
+                        <td style={{ maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.displayName || r.fileName}>
+                          <span style={{ fontWeight: r.isSubParcel ? 600 : 400 }}>{r.displayName || r.fileName}</span>
+                          {r.status === 'error' && r.error && (
+                            <div style={{ fontSize: '0.7rem', color: 'var(--danger)', whiteSpace: 'normal' }}>{r.error}</div>
+                          )}
+                          {r.status === 'skipped' && r.skipReason && (
+                            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', whiteSpace: 'normal' }}>{r.skipReason}</div>
+                          )}
+                        </td>
+                        <td><StatusBadge status={r.status} /></td>
+                        <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{area != null ? area.toFixed(4) : '—'}</td>
+                        <td style={{ fontVariantNumeric: 'tabular-nums' }}>{prec || '—'}</td>
+                        <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{courses ?? '—'}</td>
+                        <td>
+                          <div style={{ display: 'flex', gap: '0.35rem' }}>
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              type="button"
+                              disabled={!hasDxf || dxfBusy[r.rowKey || i]}
+                              onClick={() => downloadDxf(r, r.rowKey || i)}
+                            >
+                              {dxfBusy[r.rowKey || i] ? '…' : 'DXF'}
+                            </button>
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              type="button"
+                              disabled={!hasLegal}
+                              onClick={() => downloadLegal(r)}
+                            >
+                              Legal
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           </div>
-          <div style={{ overflowX: 'auto', padding: '0.5rem 0.75rem 0.75rem' }}>
-            <table className="data-table" style={{ width: '100%', fontSize: '0.8rem' }}>
-              <thead>
-                <tr>
-                  <th style={{ width: 32 }}>#</th>
-                  <th>File</th>
-                  <th style={{ width: 90 }}>Status</th>
-                  <th style={{ width: 90, textAlign: 'right' }}>Area (ac)</th>
-                  <th style={{ width: 110 }}>Precision</th>
-                  <th style={{ width: 70, textAlign: 'right' }}>Courses</th>
-                  <th style={{ width: 190 }}>Download</th>
-                </tr>
-              </thead>
-              <tbody>
-                {results.map((r, i) => {
-                  const area = r.traverse?.areaAcres;
-                  const prec = r.traverse?.closure?.precisionRatio;
-                  const courses = r.extraction?.courses?.length;
-                  const hasDxf = (r.traverse?.stations?.length || 0) >= 2;
-                  const hasLegal = !!r.legalDescription?.legalDescription;
-                  return (
-                    <tr key={i}>
-                      <td>{i + 1}</td>
-                      <td style={{ maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.fileName}>
-                        {r.fileName}
-                        {r.status === 'error' && r.error && (
-                          <div style={{ fontSize: '0.7rem', color: 'var(--danger)', whiteSpace: 'normal' }}>{r.error}</div>
-                        )}
-                        {r.status === 'skipped' && r.skipReason && (
-                          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', whiteSpace: 'normal' }}>{r.skipReason}</div>
-                        )}
-                      </td>
-                      <td><StatusBadge status={r.status} /></td>
-                      <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{area != null ? area.toFixed(4) : '—'}</td>
-                      <td style={{ fontVariantNumeric: 'tabular-nums' }}>{prec || '—'}</td>
-                      <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{courses ?? '—'}</td>
-                      <td>
-                        <div style={{ display: 'flex', gap: '0.35rem' }}>
-                          <button
-                            className="btn btn-ghost btn-sm"
-                            type="button"
-                            disabled={!hasDxf || dxfBusy[i]}
-                            onClick={() => downloadDxf(r, i)}
-                          >
-                            {dxfBusy[i] ? '…' : 'DXF'}
-                          </button>
-                          <button
-                            className="btn btn-ghost btn-sm"
-                            type="button"
-                            disabled={!hasLegal}
-                            onClick={() => downloadLegal(r)}
-                          >
-                            Legal
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

@@ -24,28 +24,62 @@ process.chdir(SERVER_DIR);              // make relative paths work
 const { init: initDb } = await import('../services/db/core.js');
 initDb?.();                              // non-fatal if already initialised
 
+const logger = (await import('../logger.js')).default;
+if (logger && !process.env.LOG_LEVEL) {
+  logger.level = 'warn';
+}
+
 const { solveFromText, solveDeedText } = await import('../services/Scripting/deedTextSolver.js');
 const { extractNamedParcels } = await import('../services/Scripting/repair.js');
+const { extractTextFromPdf } = await import('../services/llm/pdfProcessor.js');
 const { DEFAULT_LOCAL_MODEL } = await import('../config.js');
 
 // ── Config ────────────────────────────────────────────────────────────────────
-const DEED_DIR    = process.env.DEED_DIR || '/home/artwalk/Downloads/training-20260530T124201Z-3-001/training/Legal Descriptions';
-const EXTRACT_DIR = DEED_DIR.endsWith('_extracted') ? DEED_DIR : path.join(DEED_DIR, '_extracted');
-const POB_N       = parseFloat(process.env.POB_N) || 5000;
-const POB_E       = parseFloat(process.env.POB_E) || 5000;
-const UNITS       = process.env.UNITS || 'Feet';
-const PASS_THRESHOLD = 0.50;  // ft — treat linear error < 0.50 as PASS (accounts for arc rounding)
-
-
 const args = process.argv.slice(2);
 const limitArg   = args.find(a => a.startsWith('--limit='))?.split('=')[1];
 const offsetArg  = args.find(a => a.startsWith('--offset='))?.split('=')[1];
 const modelArg   = args.find(a => a.startsWith('--model='))?.split('=')[1];
+const dirArg     = args.find(a => a.startsWith('--dir='))?.split('=')[1];
+const fileArg    = args.find(a => a.startsWith('--file='))?.split('=')[1]
+  || args.find(a => a.startsWith('--pdf='))?.split('=')[1]
+  || args.find(a => !a.startsWith('--') && (a.endsWith('.pdf') || a.endsWith('.doc') || a.endsWith('.docx') || a.endsWith('.txt')));
 const useAi      = args.includes('--use-ai');
 const failOnlyMode = args.includes('--fail-only');
 const LIMIT  = limitArg  ? parseInt(limitArg)  : Infinity;
 const OFFSET = offsetArg ? parseInt(offsetArg) : 0;
 const MODEL  = modelArg || DEFAULT_LOCAL_MODEL;
+
+// ── Config ────────────────────────────────────────────────────────────────────
+let DEED_DIR = dirArg || process.env.DEED_DIR || '/home/artwalk/Downloads/training-20260530T124201Z-3-001/training/Legal Descriptions';
+let targetedFiles = null;
+
+if (fileArg) {
+  if (fs.existsSync(fileArg)) {
+    const fullPath = path.resolve(fileArg);
+    DEED_DIR = path.dirname(fullPath);
+    targetedFiles = [path.basename(fullPath)];
+  } else {
+    // Search known deed / training locations
+    const knownDirs = [
+      DEED_DIR,
+      '/home/artwalk/Downloads/training-20260530T124201Z-3-001/training/TrainPDF/Regency-Title',
+      '/home/artwalk/Downloads/drive-download-20260602T132437Z-3-001'
+    ];
+    for (const d of knownDirs) {
+      if (fs.existsSync(path.join(d, fileArg))) {
+        DEED_DIR = d;
+        targetedFiles = [fileArg];
+        break;
+      }
+    }
+  }
+}
+
+const EXTRACT_DIR = DEED_DIR.endsWith('_extracted') ? DEED_DIR : path.join(DEED_DIR, '_extracted');
+const POB_N       = parseFloat(process.env.POB_N) || 5000;
+const POB_E       = parseFloat(process.env.POB_E) || 5000;
+const UNITS       = process.env.UNITS || 'Feet';
+const PASS_THRESHOLD = 0.50;  // ft — treat linear error < 0.50 as PASS (accounts for arc rounding)
 
 const cleanModel = MODEL.replace(/[:.]/g, '_');
 const DOCS_DIR = path.join(SERVER_DIR, '../docs');
@@ -70,7 +104,7 @@ if (!fs.existsSync(EXTRACT_DIR)) fs.mkdirSync(EXTRACT_DIR, { recursive: true });
 const SKIP_FILES     = new Set(['llms.txt', 'llms-full.txt']);
 const PROCESSABLE_EXTS = new Set(['.doc', '.docx', '.txt', '.rtf', '.pdf']);
 
-const allFiles = fs.readdirSync(DEED_DIR)
+const allFiles = targetedFiles || fs.readdirSync(DEED_DIR)
   .filter(f => {
     const ext = path.extname(f).toLowerCase();
     return PROCESSABLE_EXTS.has(ext) && !SKIP_FILES.has(f) && !f.startsWith('_');
@@ -81,7 +115,7 @@ const filesToProcess = allFiles.slice(OFFSET, isFinite(LIMIT) ? OFFSET + LIMIT :
 console.log(`📂 Found ${allFiles.length} deed files total. Processing ${filesToProcess.length}.\n`);
 
 // ── Text extraction ───────────────────────────────────────────────────────────
-function extractText(filePath, fileName) {
+async function extractText(filePath, fileName) {
   const rawExt = path.extname(fileName);
   const ext  = rawExt.toLowerCase();
   const base = path.basename(fileName, rawExt);
@@ -101,23 +135,40 @@ function extractText(filePath, fileName) {
 
   let text = null;
 
-  // 1. Try standard LibreOffice conversion to .txt
-  try {
-    const tmpDir = `/tmp/biq_ex_${Date.now()}_${Math.random().toString(36).slice(2,6)}`;
-    fs.mkdirSync(tmpDir, { recursive: true });
-    execFileSync('soffice', [
-      '--headless', '--convert-to', 'txt:Text', '--outdir', tmpDir, filePath
-    ], { timeout: 25000, stdio: 'ignore', env: { ...process.env, DISPLAY: '' } });
-    const outTxt = path.join(tmpDir, base + '.txt');
-    if (fs.existsSync(outTxt)) {
-      text = fs.readFileSync(outTxt, 'utf8');
+  // 1. PDF digital text extraction with legal page filtering
+  if (ext === '.pdf') {
+    try {
+      const pdfBytes = fs.readFileSync(filePath);
+      const pdfText = await extractTextFromPdf(pdfBytes);
+      if (pdfText && pdfText.trim().length > 30) {
+        text = pdfText;
+      }
+    } catch (pdfErr) {
+      console.warn(`\n⚠️ PDF digital text extraction failed for ${fileName}: ${pdfErr.message}`);
     }
-    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
-  } catch (err) {
-    console.warn(`\n⚠️ Standard text extraction failed for ${fileName}: ${err.message}`);
   }
 
-  // 2. OCR Fallback if text is empty/short
+  // 2. Try standard LibreOffice conversion to .txt for doc/docx/rtf
+  if (!text) {
+    try {
+      const tmpDir = `/tmp/biq_ex_${Date.now()}_${Math.random().toString(36).slice(2,6)}`;
+      fs.mkdirSync(tmpDir, { recursive: true });
+      execFileSync('soffice', [
+        '--headless', '--convert-to', 'txt:Text', '--outdir', tmpDir, filePath
+      ], { timeout: 25000, stdio: 'ignore', env: { ...process.env, DISPLAY: '' } });
+      const outTxt = path.join(tmpDir, base + '.txt');
+      if (fs.existsSync(outTxt)) {
+        text = fs.readFileSync(outTxt, 'utf8');
+      }
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+    } catch (err) {
+      if (ext !== '.pdf') {
+        console.warn(`\n⚠️ Standard text extraction failed for ${fileName}: ${err.message}`);
+      }
+    }
+  }
+
+  // 3. OCR Fallback if text is empty/short
   if (!text || text.trim().length < 30) {
     console.log(`\n🔍 [OCR Fallback] Text empty/short for ${fileName}. Attempting PDF + OCR...`);
     try {
@@ -167,17 +218,22 @@ function getSkipReason(text, fileName) {
   const bearingRegex = /\b(?:NORTH|SOUTH|[NS])\b\s*\d+[\s°\-d:]+\d+[\s'\-m:]+\d+[\s"\-s:]*\b(?:EAST|WEST|[EW])\b/i;
   const distanceRegex = /\b\d+(?:\.\d+)?\s*(?:FEET|FT|METERS|M\b)/i;
   const hasMetesAndBounds = bearingRegex.test(text) && distanceRegex.test(text);
+  const parsed = extractNamedParcels(text);
+  const hasNamedParcels = parsed && parsed.length > 0;
 
-  if (!hasThence && !hasMetesAndBounds) {
+  if (!hasThence && !hasMetesAndBounds && !hasNamedParcels) {
     return 'NO_THENCE';
   }
 
   // Pure lot-and-block (no beginning clause with THENCE-style description)
-  if (/\bLOT\s+\d+\s*,?\s*BLOCK\s+\d+\b/i.test(text) && !/\bBEGINNING\b/i.test(text)) return 'LOT_BLOCK';
-  // Title commitment / cert documents
-  const certWords = ['SCHEDULE A', 'SCHEDULE B', 'TITLE COMMITMENT', "SURVEYOR'S CERTIFICATE",
-                     'CERTIFICATE OF TITLE', 'LEGAL OPINION'];
-  if (certWords.some(w => up.includes(w))) return 'CERT_SKIP';
+  if (/\bLOT\s+\d+\s*,?\s*BLOCK\s+\d+\b/i.test(text) && !/\bBEGINNING\b/i.test(text) && !hasNamedParcels) return 'LOT_BLOCK';
+  
+  // Title commitment / cert documents: only skip if there are NO metes-and-bounds boundaries or named parcels
+  if (!hasNamedParcels && !hasMetesAndBounds) {
+    const certWords = ['SCHEDULE A', 'SCHEDULE B', 'TITLE COMMITMENT', "SURVEYOR'S CERTIFICATE",
+                       'CERTIFICATE OF TITLE', 'LEGAL OPINION'];
+    if (certWords.some(w => up.includes(w))) return 'CERT_SKIP';
+  }
   // Vision OCR truncation
   if (up.includes('REST OF THE TEXT IS NOT PROVIDED') || up.includes('MAY NOT BE COMPLETE OR ACCURATE')) return 'INCOMPLETE_OCR';
   return null;
@@ -236,7 +292,7 @@ for (let i = 0; i < filesToProcess.length; i++) {
   }
 
   // Extract text
-  const text = extractText(filePath, fileName);
+  const text = await extractText(filePath, fileName);
   if (!text || text.trim().length < 30) {
     process.stdout.write(`→ EXTRACT_FAIL\n`);
     results.push({ fileName, status:'EXTRACT_FAIL', linearError:null, courses:0, error:'Text extraction failed' });
@@ -255,13 +311,18 @@ for (let i = 0; i < filesToProcess.length; i++) {
 
   // Direct service call — no HTTP, no rate limit
   let result, status, errMsg = null;
-  let solveTextArray = [text];
+  let solveItems = [{ label: '1', text }];
   const parsedParcels = extractNamedParcels(text);
   if (parsedParcels && parsedParcels.length > 0) {
     const metesParcels = parsedParcels.filter(p => /\b(THENCE|COMMENCE|BEGIN)\b/i.test(p.text));
     if (metesParcels.length > 0) {
-      solveTextArray = metesParcels.map(p => p.text);
+      solveItems = metesParcels.map(p => ({ label: p.label, text: p.text }));
     }
+  }
+
+  const isMulti = solveItems.length > 1;
+  if (isMulti) {
+    process.stdout.write(`\n  📍 Multi-Parcel (${solveItems.length} parcels):\n`);
   }
 
   let bestStatus = 'NO_COURSES';
@@ -271,8 +332,10 @@ for (let i = 0; i < filesToProcess.length; i++) {
   let usedAi = false;
   let docErrMsg = null;
   let lastPrecRatio = '';
+  let parcelsSolved = 0;
 
-  for (const solveText of solveTextArray) {
+  for (const item of solveItems) {
+    const solveText = item.text;
     let result, status, errMsg = null;
     let localUsedAi = false;
 
@@ -338,6 +401,15 @@ for (let i = 0; i < filesToProcess.length; i++) {
     docCourses += courses;
     if (errMsg) docErrMsg = (docErrMsg ? docErrMsg + ' | ' : '') + errMsg;
     
+    if (status === 'PASS') parcelsSolved++;
+
+    if (isMulti) {
+      const pIcon = { PASS:'✓', NEAR_PASS:'~', FAIL:'✗', NO_COURSES:'0', ERROR:'E' }[status] || '?';
+      const pErr = linErr != null ? ` err=${linErr.toFixed(4)}ft` : '';
+      const pArea = result?.traverse?.areaAcres != null ? ` ${result.traverse.areaAcres.toFixed(3)}ac` : '';
+      console.log(`     ↳ Parcel ${item.label.padEnd(2)}: ${String(courses).padStart(2)}c${pErr}, prec=${lastPrecRatio}${pArea} → ${pIcon} ${status}`);
+    }
+
     // Track best status
     if (status === 'PASS' && courses >= 3) {
       bestStatus = 'PASS';
@@ -360,7 +432,7 @@ for (let i = 0; i < filesToProcess.length; i++) {
   }
 
   // If no courses were found across all parcels, it's a NO_COURSES
-  let finalStatus = bestStatus;
+  let finalStatus = (isMulti && parcelsSolved === solveItems.length) ? 'PASS' : bestStatus;
   if (docCourses === 0) finalStatus = 'NO_COURSES';
   
   let docError = bestError === Infinity ? 0 : bestError;
@@ -374,7 +446,12 @@ for (let i = 0; i < filesToProcess.length; i++) {
   const icon = { PASS:'✓', NEAR_PASS:'~', FAIL:'✗', NO_COURSES:'0', ERROR:'E' }[finalStatus] || '?';
   const errFt = docError > 0 ? ` err=${docError.toFixed(3)}ft` : '';
   const aiTag = usedAi ? ' [🤖 AI]' : '';
-  process.stdout.write(`→ ${icon} ${finalStatus} ${docCourses}c${errFt}${aiTag}\n`);
+  const multiTag = isMulti ? ` (${parcelsSolved}/${solveItems.length} parcels)` : '';
+  if (isMulti) {
+    process.stdout.write(`   Result → ${icon} ${finalStatus} ${docCourses}c${errFt}${aiTag}${multiTag}\n\n`);
+  } else {
+    process.stdout.write(`→ ${icon} ${finalStatus} ${docCourses}c${errFt}${aiTag}\n`);
+  }
 
   results.push({
     fileName, status: finalStatus,

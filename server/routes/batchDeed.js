@@ -5,7 +5,8 @@ import { v4 as uuidv4 } from 'uuid';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { runRepairPipeline } from '../services/Scripting/repair.js';
+import { runRepairPipeline, extractNamedParcels, detectOpenEnded } from '../services/Scripting/repair.js';
+import { solveFromText } from '../services/Scripting/deedTextSolver.js';
 import * as legalWriter from '../services/Scripting/legalWriter.js';
 import * as db from '../services/diagnosticsDb.js';
 import { isWordDocument, convertToPdf } from '../services/docConversion.js';
@@ -133,11 +134,11 @@ router.post('/process', upload.array('images', 20), async (req, res) => {
 
     files = req.files || [];
     if (!files || files.length === 0) {
-      if (hasLock) lockService.release('batchdeed-process');
+      if (hasLock) lockService.releasePerUser(req.user.id);
       return res.status(400).json({ error: 'No images provided.' });
     }
     if (files.length > 20) {
-      if (hasLock) lockService.release('batchdeed-process');
+      if (hasLock) lockService.releasePerUser(req.user.id);
       return res.status(400).json({ error: 'Maximum 20 images per batch.' });
     }
 
@@ -146,7 +147,7 @@ router.post('/process', upload.array('images', 20), async (req, res) => {
     for (const f of files) {
       const ext = (f.originalname || '').split('.').pop()?.toLowerCase();
       if (!ext || !ALLOWED_EXTENSIONS.includes(ext)) {
-        if (hasLock) lockService.release('batchdeed-process');
+        if (hasLock) lockService.releasePerUser(req.user.id);
         // Clean up uploaded files
         for (const fileToClean of files) {
           if (fileToClean.path && fs.existsSync(fileToClean.path)) {
@@ -168,7 +169,7 @@ router.post('/process', upload.array('images', 20), async (req, res) => {
       : (PLAN_MAX_FILE_SIZE[userPlan] || PLAN_MAX_FILE_SIZE.free);
     for (const f of files) {
       if (f.size > maxSizeBytes) {
-        if (hasLock) lockService.release('batchdeed-process');
+        if (hasLock) lockService.releasePerUser(req.user.id);
         // Clean up uploaded files
         for (const fileToClean of files) {
           if (fileToClean.path && fs.existsSync(fileToClean.path)) {
@@ -189,7 +190,7 @@ router.post('/process', upload.array('images', 20), async (req, res) => {
     if (!byoGeminiKey) {
       const creditCheck = await db.checkDailyLimit(req.user.id, req.user.plan, req.user.role, files.length);
       if (!creditCheck.allowed) {
-        if (hasLock) lockService.release('batchdeed-process');
+        if (hasLock) lockService.releasePerUser(req.user.id);
         // Clean up uploaded files
         for (const f of files) {
           if (f.path && fs.existsSync(f.path)) {
@@ -378,6 +379,7 @@ router.post('/process', upload.array('images', 20), async (req, res) => {
           }
         }
 
+        let rawDocText = null;
         // PDF digital text extraction, ALTA boilerplate stripping & page pruning
         if (mime === 'application/pdf') {
           try {
@@ -385,6 +387,7 @@ router.post('/process', upload.array('images', 20), async (req, res) => {
             if (rawPdfText && rawPdfText.length > 50 && hasBoundaryKeywords(rawPdfText)) {
               const stripped = stripAltaBoilerplate(rawPdfText);
               const pruned = pruneLongText(stripped);
+              rawDocText = pruned;
               imageBytes = Buffer.from(pruned, 'utf-8');
               mime = 'text/plain';
               log.info({ fileName, originalBytes: fileBytes.length, prunedChars: pruned.length }, 'BatchDeed: PDF digital text extracted and pruned of non-legal pages');
@@ -392,13 +395,207 @@ router.post('/process', upload.array('images', 20), async (req, res) => {
           } catch (pdfErr) {
             log.warn({ fileName, err: pdfErr.message }, 'BatchDeed: Failed digital PDF extraction, falling back to raw buffer');
           }
+        } else if (mime === 'text/plain') {
+          rawDocText = imageBytes.toString('utf-8');
         }
 
         const upperName = fileName.toUpperCase();
         const isOpenEnded = ['EASEMENT', 'EAESMENT', 'EASMENT', 'ROAD', 'BLVD', 'R/W', 'RIGHT OF WAY', 'CENTERLINE'].some(k => upperName.includes(k));
-
         const pob = { northing: pobN, easting: pobE };
-        const repairResult = await runRepairPipeline(imageBytes, mime, pob, units, isOpenEnded, fileName, maxTurns); // Fix #5
+
+        // Check for multi-parcel deed / title commitment
+        const namedParcels = rawDocText ? extractNamedParcels(rawDocText) : null;
+        if (namedParcels && namedParcels.length >= 2) {
+          log.info({ fileName, parcelCount: namedParcels.length, parcels: namedParcels.map(p => p.label) }, 'BatchDeed: Multi-parcel deed detected');
+          const parcelResults = [];
+          for (const { label, text: parcelText } of namedParcels) {
+            const ext = path.extname(fileName);
+            const base = path.parse(fileName).name;
+            const parcelFileName = `${base}__${label}${ext}`;
+            const parcelHash = crypto.createHash('sha256').update(parcelText).digest('hex');
+
+            // Check solved cache for this parcel
+            const solvedCase = await db.findSolvedCase(parcelFileName, parcelHash);
+            if (solvedCase?.extractionJson && solvedCase?.traverseJson) {
+              const cachedEx = JSON.parse(solvedCase.extractionJson);
+              const cachedTr = JSON.parse(solvedCase.traverseJson);
+              let cachedWrite = null;
+              if (cachedEx.courses?.length > 0) {
+                try {
+                  cachedWrite = {
+                    legalDescription: legalWriter.write({
+                      courses: cachedEx.courses, pobNorthing: pobN, pobEasting: pobE,
+                      county, state, units: units.toLowerCase(),
+                      areaAcres: cachedTr.areaAcres ?? cachedTr.AreaAcres ?? 0,
+                      perimeter: cachedTr.perimeter ?? cachedTr.Perimeter ?? 0,
+                    }),
+                    courseCount: cachedEx.courses.length,
+                  };
+                } catch {}
+              }
+              const pRes = {
+                fileName: parcelFileName, status: 'success', extraction: cachedEx, traverse: cachedTr,
+                legalDescription: cachedWrite, error: null, fileHash: parcelHash,
+                agentTurns: solvedCase.agentTurnsJson ? JSON.parse(solvedCase.agentTurnsJson) : null,
+                solutionSteps: solvedCase.solutionStepsJson ? JSON.parse(solvedCase.solutionStepsJson) : null,
+              };
+              parcelResults.push(pRes);
+              continue;
+            }
+
+            if (!geminiVision.hasBoundaryKeywords(parcelText)) {
+              parcelResults.push({
+                fileName: parcelFileName, status: 'skipped',
+                extraction: { courses: [], classification: 'LOT_BLOCK', rawText: parcelText },
+                traverse: null, legalDescription: null, error: null,
+                skipReason: 'Non-traversable (no boundary keywords)', fileHash: parcelHash,
+              });
+              continue;
+            }
+
+            const isOE = detectOpenEnded(parcelText, parcelFileName, false);
+            let solvedParcel = null;
+
+            // Fast deterministic deed text solver first
+            try {
+              const solved = solveFromText(parcelText, { pobNorthing: pobN, pobEasting: pobE, units });
+              if (solved && solved.status === 'PASS' && (solved.repairedCourses?.length || solved.originalCourses?.length)) {
+                const courses = solved.repairedCourses || solved.originalCourses;
+                const traverse = solved.traverse;
+                let writeRes = null;
+                try {
+                  writeRes = {
+                    legalDescription: legalWriter.write({
+                      courses, pobNorthing: pobN, pobEasting: pobE,
+                      county, state, units: units.toLowerCase(),
+                      areaAcres: traverse?.areaAcres, perimeter: traverse?.perimeter,
+                    }),
+                    courseCount: courses.length,
+                  };
+                } catch {}
+                solvedParcel = {
+                  fileName: parcelFileName, status: 'success',
+                  extraction: { courses, classification: 'METES_AND_BOUNDS', rawText: parcelText },
+                  traverse, legalDescription: writeRes, error: null, fileHash: parcelHash,
+                  trustScore: solved.trustScore, trustLevel: solved.trustLevel,
+                  solutionSteps: solved.steps,
+                };
+              }
+            } catch (dtErr) {
+              log.debug({ parcelFileName, err: dtErr.message }, 'BatchDeed: solveFromText did not pass, will fallback to repair pipeline');
+            }
+
+            // Fallback to runRepairPipeline if deterministic solver didn't pass
+            if (!solvedParcel) {
+              try {
+                const pResult = await runRepairPipeline(Buffer.from(parcelText, 'utf-8'), 'text/plain', pob, units, isOE, parcelFileName, maxTurns);
+                const pEx = pResult.finalExtraction;
+                const pTr = pResult.finalTraverse;
+                let pWrite = null;
+                if (pEx?.courses?.length > 0) {
+                  try {
+                    pWrite = {
+                      legalDescription: legalWriter.write({
+                        courses: pEx.courses, pobNorthing: pobN, pobEasting: pobE,
+                        county, state, units: units.toLowerCase(),
+                        areaAcres: pTr?.areaAcres, perimeter: pTr?.perimeter,
+                      }),
+                      courseCount: pEx.courses.length,
+                    };
+                  } catch {}
+                }
+                const isPass = pResult.status === 'PASS' || pResult.status === 'MEANDER';
+                solvedParcel = {
+                  fileName: parcelFileName, status: isPass ? 'success' : 'error',
+                  extraction: pEx, traverse: pTr, legalDescription: pWrite,
+                  error: pResult.traverseError, fileHash: parcelHash,
+                  trustScore: pResult.trustScore ?? null,
+                  trustLevel: pResult.trustLevel ?? null,
+                  agentTurns: pResult.agentTurns || null,
+                  solutionSteps: pResult.solutionSteps || null,
+                };
+              } catch (rpErr) {
+                log.warn({ parcelFileName, err: rpErr.message }, 'BatchDeed: runRepairPipeline failed for parcel');
+                solvedParcel = {
+                  fileName: parcelFileName, status: 'error',
+                  extraction: null, traverse: null, legalDescription: null,
+                  error: rpErr.message, fileHash: parcelHash,
+                };
+              }
+            }
+
+            parcelResults.push(solvedParcel);
+
+            // Log parcel to DB
+            const pLinear = solvedParcel.traverse?.closure?.linearError || 0;
+            const pPrec = parsePrecisionRatio(solvedParcel.traverse?.closure?.precisionRatio);
+            const pStatus = solvedParcel.status === 'success' ? 'PASS' : (solvedParcel.status === 'skipped' ? 'SKIPPED' : 'FAIL');
+            const pStage = solvedParcel.status === 'success' ? 'Deterministic / Fast Solver' : 'BatchDeed Pipeline';
+            await db.saveDeedLog(
+              batchId, parcelFileName, `[${label}] ${base}`,
+              solvedParcel.extraction?.courses?.length || 0,
+              pLinear, pPrec, pStatus, pStage,
+              solvedParcel.extraction ? JSON.stringify(solvedParcel.extraction) : null,
+              solvedParcel.traverse ? JSON.stringify(solvedParcel.traverse) : null,
+              solvedParcel.agentTurns ? JSON.stringify(solvedParcel.agentTurns) : null,
+              solvedParcel.trustScore ?? null,
+              solvedParcel.solutionSteps ? JSON.stringify(solvedParcel.solutionSteps) : null,
+              refName, refN, refE, pobN, pobE, parcelHash
+            );
+          }
+
+          if (parcelResults.length > 0) {
+            const base = path.parse(fileName).name;
+            const ext = path.extname(fileName);
+            const combinedExtraction = {
+              ...(parcelResults[0]?.extraction || {}),
+              parcels: parcelResults.map(pr => ({
+                parcelId: pr.fileName.replace(`${base}__`, '').replace(ext, ''),
+                extraction: pr.extraction,
+                traverse: pr.traverse,
+                legalDescription: pr.legalDescription,
+                status: pr.status,
+              })),
+            };
+            const successfulCount = parcelResults.filter(p => p.status === 'success').length;
+            results[index] = {
+              fileName,
+              status: successfulCount > 0 ? 'success' : 'error',
+              isMultiParcel: true,
+              parcels: parcelResults,
+              extraction: combinedExtraction,
+              traverse: parcelResults.find(p => p.traverse)?.traverse || parcelResults[0]?.traverse,
+              legalDescription: parcelResults.find(p => p.legalDescription)?.legalDescription || parcelResults[0]?.legalDescription,
+              error: null,
+              fileHash,
+              agentTurns: null,
+            };
+            return;
+          }
+        }
+
+        let repairResult = null;
+        if (mime === 'text/plain' && rawDocText) {
+          try {
+            const solved = solveFromText(rawDocText, { pobNorthing: pobN, pobEasting: pobE, units, isOpenEnded });
+            if (solved && solved.status === 'PASS' && (solved.repairedCourses?.length || solved.originalCourses?.length)) {
+              const courses = solved.repairedCourses || solved.originalCourses;
+              repairResult = {
+                finalExtraction: { courses, classification: 'METES_AND_BOUNDS', rawText: rawDocText },
+                finalTraverse: solved.traverse,
+                status: 'PASS',
+                repairStageUsed: 'Stage 1: Deterministic Solver',
+                trustScore: solved.trustScore,
+                trustLevel: solved.trustLevel,
+                solutionSteps: solved.steps,
+                originalExtraction: { courses: solved.originalCourses },
+              };
+            }
+          } catch {}
+        }
+        if (!repairResult) {
+          repairResult = await runRepairPipeline(imageBytes, mime, pob, units, isOpenEnded, fileName, maxTurns);
+        }
 
         const extraction = repairResult.finalExtraction;
         const traverse = repairResult.finalTraverse;
